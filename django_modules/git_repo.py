@@ -25,7 +25,9 @@ class GitError(RuntimeError):
 
 def git(repo_dir, *args):
     """Run one git command inside repo_dir and return its output (done for you)."""
-    done = subprocess.run(['git', *args], cwd=repo_dir, capture_output=True, text=True)
+    # Git writes UTF-8. Reading it with the computer's own code page (the default on Windows)
+    # fails on letters such as Ş or Ğ in a commit message, so the encoding is stated here.
+    done = subprocess.run(['git', *args], cwd=repo_dir, capture_output=True, encoding='utf-8', errors='replace')
     if done.returncode != 0:
         raise GitError(f'git {" ".join(args)} failed: {done.stderr.strip()}')
     return done.stdout.strip()
