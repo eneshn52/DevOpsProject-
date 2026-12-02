@@ -170,3 +170,6 @@ TASK_MAX_ATTEMPTS = int(os.getenv('TASK_MAX_ATTEMPTS', '3'))
 # FR-18: local Git repo for generated code, one branch per project. Kept OUTSIDE this
 # repository (next to it by default). Set GENERATED_REPO_DIR="" to turn committing off.
 GENERATED_REPO_DIR = os.getenv('GENERATED_REPO_DIR', str(BASE_DIR.parent / 'generated-projects'))
+# FR-28: if that repository is also pushed to a Git host, its web address (for example
+# https://github.com/team/generated-projects). The page then links each project to its branch.
+GENERATED_REPO_URL = os.getenv('GENERATED_REPO_URL', '')

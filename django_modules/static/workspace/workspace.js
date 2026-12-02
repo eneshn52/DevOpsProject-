@@ -439,6 +439,56 @@
     $("planError").hidden = false;
   }
 
+  /* FR-28: download the generated app as a .zip, or open its Git branch. */
+  const repository = { projectId: null, data: null, loadedAt: 0, open: false, sequence: 0 };
+
+  /** Fill the "Generated code" section from the server's latest answer about the project's branch. */
+  function fillRepository(section, data) {
+    section.replaceChildren(node("h4", "", "Generated code"));
+    if (!data) { section.append(node("p", "", "Checking for generated files…")); return; }
+    if (!data.available) { section.append(node("p", "", data.reason)); return; }
+    const count = `${data.fileCount} ${data.fileCount === 1 ? "file" : "files"}`;
+    section.append(node("p", "", `${data.branch} @ ${data.commit.slice(0, 10)} · ${count} · ${data.integrated ? "integrated project" : "task outputs so far, not integrated yet"}`));
+    if (data.message) section.append(node("small", "", `Latest commit: ${data.message}`));
+    const actions = node("div", "plan-code-actions"), download = node("a", "button button-secondary", "Download .zip");
+    download.href = data.downloadUrl; download.download = data.downloadName;
+    actions.append(download);
+    if (data.url) {
+      const link = node("a", "button button-secondary", "Open Git branch");
+      link.href = data.url; link.target = "_blank"; link.rel = "noopener noreferrer";
+      actions.append(link);
+    }
+    const toggle = node("button", "button button-secondary", data.url ? "Branch details" : "Open Git branch");
+    toggle.type = "button"; toggle.setAttribute("aria-expanded", String(repository.open));
+    toggle.onclick = /* Show or hide where the branch is and what it holds. */ () => { repository.open = !repository.open; fillRepository(section, data); };
+    actions.append(toggle); section.append(actions);
+    if (!repository.open) return;
+    const details = node("div", "plan-code-details"), copy = node("button", "button button-secondary", "Copy command");
+    details.append(node("small", "", "The generated-projects repository is a folder on the master's computer. Open this project's branch there with:"));
+    details.append(node("code", "", data.checkoutCommand));
+    copy.type = "button"; copy.onclick = /* Copy the checkout command. */ () => copyText(data.checkoutCommand);
+    details.append(copy);
+    details.append(node("small", "", `Files on the branch${data.files.length < data.fileCount ? ` (first ${data.files.length} of ${data.fileCount})` : ""}:`));
+    const list = node("ul"); for (const file of data.files) list.append(node("li", "", file));
+    details.append(list); section.append(details);
+  }
+
+  /** Build the "Generated code" section from what is known and refresh it from the server. */
+  function renderRepository(projectId) {
+    const section = node("div", "plan-integration plan-code"); section.id = "planCode";
+    if (repository.projectId !== projectId) Object.assign(repository, { projectId, data: null, loadedAt: 0, open: false });
+    fillRepository(section, repository.data);
+    if (Date.now() - repository.loadedAt < 5000) return section;  // the dialog may re-render often; ask the server at most every 5 s
+    const sequence = ++repository.sequence; repository.loadedAt = Date.now();
+    const show = /* Keep the answer and update the section that is on the page now. */ (data) => {
+      if (sequence !== repository.sequence || repository.projectId !== projectId) return;
+      repository.data = data;
+      if ($("planCode")) fillRepository($("planCode"), data);
+    };
+    apiRequest(`/api/projects/${projectId}/repository/`).then(show).catch(/* Show why the branch could not be read. */ (error) => show({ available: false, reason: error.message }));
+    return section;
+  }
+
   /** Show the plan's FR-20 integration result and let the user merge completed task outputs. */
   function renderIntegration(plan, completed) {
     const section = node("div", "plan-integration"), result = plan.integration;
@@ -462,6 +512,7 @@
         const projectId = plans.projectId; button.disabled = true;
         try {
           plan.integration = await apiRequest(`/api/projects/${projectId}/plans/${plan.id}/integration/`, { method: "POST", body: {} });
+          repository.loadedAt = 0;  // FR-28: the integration added a commit, so read the branch again
           if (plans.selectedId === plan.id && plans.projectId === projectId) renderPlan(plan);
           toast(plan.integration.status === "COMPLETED" ? "Project integrated." : "Integration finished with problems.");
         } catch (error) { showPlanError(error); button.disabled = false; }
@@ -485,7 +536,7 @@
       summary.append(node("small", "", `${plan.modelName} · ${plan.status === "READY" ? `${plan.taskCount} saved tasks · ${completed ? `${completed} completed` : "Execution not started"}` : plan.status === "GENERATING" ? "Generating" : "Generation failed"}`));
       $("planResult").append(summary);
       if (plan.error) showPlanError(new Error(plan.error));
-      if (plan.status === "READY") $("planResult").append(renderIntegration(plan, completed));
+      if (plan.status === "READY") $("planResult").append(renderIntegration(plan, completed), renderRepository(plans.projectId));
       for (const task of plan.tasks || []) {
         const details = node("details", "plan-task"), heading = node("summary", "", `${task.key} — ${task.title}`);
         heading.append(node("small", "", `${task.type} · ${task.status}`)); details.append(heading);

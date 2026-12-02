@@ -13,6 +13,7 @@ from django.db import DatabaseError, IntegrityError, transaction
 from django.db.models import Q
 from django.db.models.deletion import ProtectedError
 from django.http import JsonResponse
+from django.http.response import HttpResponseBase
 from django.utils import timezone
 
 from .agent_profiles import profile_json
@@ -49,8 +50,11 @@ def endpoint(*methods):
                 return JsonResponse({'error': 'Sign in as a workspace administrator.', 'code': 'ACCESS_DENIED'}, status=403)
             try:
                 result = view(request, *args, **kwargs)
-                data, status = result if isinstance(result, tuple) else (result, 200)
-                response = JsonResponse({'data': data}, status=status)
+                if isinstance(result, HttpResponseBase):  # FR-28: a file download is returned as it is
+                    response = result
+                else:
+                    data, status = result if isinstance(result, tuple) else (result, 200)
+                    response = JsonResponse({'data': data}, status=status)
             except APIError as error:
                 response = JsonResponse({'error': str(error), 'code': error.code}, status=error.status)
             except ValidationError as error:

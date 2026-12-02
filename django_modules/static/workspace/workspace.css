@@ -278,6 +278,12 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(4px); }
 .plan-integration small { display: block; color: var(--muted); font-size: 11px; line-height: 1.6; }
 .plan-integration ul { margin: 4px 0; padding-left: 20px; }
 .plan-integration .button { margin-top: 10px; }
+.plan-code-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.plan-code-actions a.button { text-decoration: none; }
+.plan-code-details { margin-top: 12px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.plan-code-details code { display: block; margin: 6px 0 0; padding: 8px 10px; font: 12px var(--mono); background: var(--elevated); border-radius: 4px; color: var(--text); overflow-wrap: anywhere; user-select: all; }
+.plan-code-details ul { max-height: 180px; overflow: auto; font: 12px var(--mono); color: var(--secondary); }
+.plan-code-details .button { margin-bottom: 10px; }
 .dialog-heading { display: flex; align-items: center; justify-content: space-between; padding: 23px 25px; border-bottom: 1px solid var(--border); }
 .dialog-heading h2 { margin: 0; font-size: 17px; font-weight: 500; letter-spacing: -.02em; }
 .dialog-heading p { margin: 5px 0 0; color: var(--muted); font-size: 12px; }
