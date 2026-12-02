@@ -13,6 +13,7 @@ from .agent_profiles import refresh_profile
 from .models import Agent, Metric, Project, Task, TaskOutputConflict, TaskPlan, WorkerTaskResult
 from .task_results import (check_answer, check_resolver_answer, job_format,
                            needs_files, result_instructions, save_artifact)
+from .task_metrics import same_json, validate_measurement
 from .task_retry import after_failure, fail_execution, retry_note, retry_seed
 from worker.code_review import valid as valid_review
 from django_modules.workspace_api import APIError, payload
@@ -236,7 +237,7 @@ def approved_output(task, report, source):
 @endpoint('POST')
 def result(request, agent_id, task_id):
     fields = {'attempt', 'lease', 'status', 'output', 'error', 'duration_s', 'generation_duration_s',
-              'prompt_tokens', 'output_tokens', 'model_metadata', 'testReport'}
+              'prompt_tokens', 'output_tokens', 'model_metadata', 'testReport', 'measurement'}
     data = payload(request, fields, max_bytes=1048576)
     validate(data)
     with transaction.atomic():
@@ -246,7 +247,7 @@ def result(request, agent_id, task_id):
         # so a repeated delivery of the same final result is answered before the assignment check.
         final = (WorkerTaskResult.objects.filter(task=task, agent=agent, attempt=data['attempt'])
                  .exclude(status='RUNNING').first())
-        if final and str(final.lease) == data['lease'] and final.result == data:
+        if final and str(final.lease) == data['lease'] and same_json(final.result, data):
             return {'status': final.status, 'id': final.pk}
         if task.assigned_agent_id != agent.pk or task.attempts != data['attempt']:
             raise APIError('Task assignment or attempt changed.', 409, 'STALE_ASSIGNMENT')
@@ -254,11 +255,12 @@ def result(request, agent_id, task_id):
         if str(execution.lease) != data['lease']:
             raise APIError('Execution lease does not match.', 409, 'STALE_LEASE')
         if execution.status != 'RUNNING':
-            if execution.result != data:
+            if not same_json(execution.result, data):
                 raise APIError('A final result already exists.', 409, 'RESULT_CONFLICT')
             return {'status': execution.status, 'id': execution.pk}
         if task.status != 'IN_PROGRESS':
             raise APIError('Task is no longer running.', 409, 'STALE_TASK_STATE')
+        validate_measurement(data)
         expire_executions(agent)
         execution.refresh_from_db()
         if execution.status != 'RUNNING':
