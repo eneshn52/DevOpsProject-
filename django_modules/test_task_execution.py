@@ -16,6 +16,7 @@ from django.utils import timezone
 
 from .task_execution import sign_job
 from django_modules.models import AIModel, Agent, Metric, Project, Task, TaskDependency, TaskPlan
+from .task_metrics import task_metrics
 from .models import WorkerTaskResult
 from worker import task_runner as execute
 from worker import worker as original_worker
@@ -51,6 +52,69 @@ class ExecutionApiTests(TestCase):
                      duration_s=2, prompt_tokens=20, output_tokens=12, model_metadata={'digest': 'fixture-model-version'})
         value.update(changes)
         return value
+
+    @override_settings(TASK_MAX_ATTEMPTS=1)
+    def test_confirmed_failure_before_generation(self):
+        body = self.result(status='FAILED', output='', error='Model unavailable', prompt_tokens=0, output_tokens=0,
+                           measurement=dict(version=1, duration_s=2, calls=[]))
+        self.assertEqual(self.post('result', body).status_code, 200)
+        summary = task_metrics(self.task.pk)
+        self.assertEqual((summary['prompt_tokens'], summary['completion_tokens'], summary['total_tokens']), (0, 0, 0))
+        self.assertIs(summary['passed'], False)
+
+    def test_generation_time_requires_call_even_when_counts_are_unknown(self):
+        measurement = dict(version=1, duration_s=2, calls=[])
+        body = self.result(status='FAILED', output='', error='Timed out', prompt_tokens=0, output_tokens=0,
+                           generation_duration_s=1.25, measurement=measurement)
+        self.assertEqual(self.post('result', body).status_code, 400)
+        self.assertEqual(WorkerTaskResult.objects.get().status, 'RUNNING')
+        measurement['calls'].append(dict(kind='generation', prompt_tokens=None, completion_tokens=None))
+        self.assertEqual(self.post('result', body).status_code, 200)
+        self.assertIsNone(task_metrics(self.task.pk)['total_tokens'])
+
+    def test_replay_preserves_nested_json_types(self):
+        body = self.result(model_metadata={'digest': 'local', 'values': [1]})
+        self.assertEqual(self.post('result', body).status_code, 200)
+        body['model_metadata'] = {'values': [1], 'digest': 'local'}
+        self.assertEqual(self.post('result', body).status_code, 200)
+        body['model_metadata']['values'] = [True]
+        self.assertEqual(self.post('result', body).status_code, 409)
+        self.assertEqual(Metric.objects.count(), 1)
+
+    def test_contradictory_measurements_do_not_finalize(self):
+        body = self.result()
+        generation = dict(kind='generation', prompt_tokens=20, completion_tokens=12)
+        for calls, report in [([], None), ([dict(generation, completion_tokens=11)], None),
+                              ([dict(generation, prompt_tokens=None)], None),
+                              ([generation], {'review': {'status': 'approved'}})]:
+            data = dict(body, measurement=dict(version=1, duration_s=2, calls=calls), testReport=report)
+            self.assertEqual(self.post('result', data).status_code, 400)
+        self.assertFalse(Metric.objects.exists())
+        self.assertEqual(WorkerTaskResult.objects.get().status, 'RUNNING')
+
+    def test_legacy_counts_survive_task_edits(self):
+        body = self.result()
+        self.assertEqual(self.post('result', body).status_code, 200)
+        before = task_metrics(self.task.pk)
+        self.assertEqual(before['total_tokens'], 32)
+        Task.objects.filter(pk=self.task.pk).update(test_cases=[{}])
+        self.assertEqual(task_metrics(self.task.pk), before)
+
+    def test_measurement_validation_replay_and_worker_duration(self):
+        body = self.result(duration_s=.0026, prompt_tokens=0, output_tokens=0)
+        call = dict(kind='generation', prompt_tokens=0, completion_tokens=None)
+        observed = dict(version=1, duration_s=.0026, calls=[call])
+        for invalid in (None, dict(observed, version=True), dict(observed, duration_s=1),
+                        dict(observed, calls=[dict(call, prompt_tokens=-1)])):
+            self.assertEqual(self.post('result', dict(body, measurement=invalid)).status_code, 400)
+        body['measurement'] = observed
+        WorkerTaskResult.objects.update(started_at=timezone.now() - timedelta(seconds=90))
+        for _ in range(2):
+            self.assertEqual(self.post('result', body).status_code, 200)
+        self.assertEqual(self.post('result', dict(body, measurement=dict(observed, calls=[dict(call, completion_tokens=0)]))).status_code, 409)
+        self.assertEqual(task_metrics(self.task.pk), dict(task_id=self.task.pk, agent_id=self.agent.pk,
+                         duration_ms=3, prompt_tokens=0, completion_tokens=None, total_tokens=None,
+                         retries=0, passed=True))
 
     def test_start_snapshots_and_replays_same_lease(self):
         first, second = self.start(), self.start()
@@ -192,6 +256,11 @@ class ExecutionClientTests(SimpleTestCase):
             result = execute.generate(job, config)
         self.assertEqual(result['status'], 'COMPLETED')
         self.assertEqual(result['output_tokens'], 3)
+        malformed = json.dumps({'done': True, 'response': '', 'prompt_eval_count': 0, 'eval_count': 7}).encode()
+        with patch.object(execute.urllib.request, 'urlopen', side_effect=[io.BytesIO(tags), io.BytesIO(malformed)]):
+            failed = execute.generate(job, config)
+        self.assertEqual(failed['status'], 'FAILED')
+        self.assertEqual(failed['measurement']['calls'], [dict(kind='generation', prompt_tokens=0, completion_tokens=7)])
         with patch.object(execute.urllib.request, 'urlopen', side_effect=TimeoutError('timeout')):
             self.assertEqual(execute.generate(job, config)['status'], 'FAILED')
 
@@ -203,6 +272,7 @@ class ExecutionClientTests(SimpleTestCase):
         self.assertEqual(result['status'], 'FAILED')
         self.assertIn('signature', result['error'])
         model.assert_not_called()
+        self.assertEqual(result['measurement']['calls'], [])
 
     def test_outbox_survives_failed_delivery(self):
         with TemporaryDirectory() as folder:
@@ -242,6 +312,13 @@ class WorkerExecutionLiveTests(LiveServerTestCase):
             code = execute.run(config, Path(folder) / 'pending.json', once=True)
         task.refresh_from_db()
         self.assertEqual(code, 0, task.test_result or WorkerTaskResult.objects.get(task=task).error)
+        metrics = task_metrics(task.pk)
+        self.assertEqual(metrics['agent_id'], agent.pk)
+        self.assertEqual(metrics['retries'], 0)
+        self.assertIs(metrics['passed'], task.status == 'COMPLETED')
+        for key in ('duration_ms', 'prompt_tokens', 'completion_tokens'):
+            self.assertGreater(metrics[key], 0)
+        self.assertEqual(metrics['total_tokens'], metrics['prompt_tokens'] + metrics['completion_tokens'])
         self.assertEqual(task.test_result['review']['status'], 'approved')
         self.assertEqual(task.test_result['status'], 'passed')
         self.assertEqual(CodeArtifact.objects.get(task=task).files['files'][0]['content'], task.test_result['source'])
@@ -318,6 +395,11 @@ class WorkerExecutionLiveTests(LiveServerTestCase):
                     self.assertEqual(tested.test_result['review']['status'], 'approved' if success else 'rejected')
                     self.assertEqual(tested.test_result['status'], 'passed' if success else 'failed')
                     self.assertEqual(tested.status, 'COMPLETED' if success else 'FAILED')
+                    summary = task_metrics(tested.pk)
+                    self.assertEqual((summary['prompt_tokens'], summary['completion_tokens'], summary['total_tokens']),
+                                     (40, 24, 64))
+                    self.assertIs(summary['passed'], success)
+                    self.assertEqual(Metric.objects.get(task=tested).output_tokens, 12)
                     execution = WorkerTaskResult.objects.get(task=tested)
                     self.assertEqual(execution.result['testReport'], tested.test_result)
                     self.assertEqual(CodeArtifact.objects.filter(task=tested).count(), int(success))
