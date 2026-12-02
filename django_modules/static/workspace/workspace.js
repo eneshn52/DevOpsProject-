@@ -288,6 +288,138 @@
     });
   });
 
+  /* FR-27: compare specialists on correctness, quality and speed. */
+  const dashboard = { data: null, sort: "overall", descending: true, open: new Set(), sequence: 0 };
+  const DASHBOARD_COLUMNS = [["correctness", "Correctness"], ["quality", "Quality"], ["speed", "Speed"], ["overall", "Overall"]];
+
+  /** Format a 0-1 rate as a whole percentage, or a dash when there is no data. */
+  const percent = (rate) => rate === null || rate === undefined ? "—" : `${Math.round(rate * 100)}%`;
+  /** Format a number with a unit, or a dash when there is no data. */
+  const amount = (value, unit, digits = 1) => value === null || value === undefined ? "—" : `${Number(value).toFixed(digits)} ${unit}`;
+
+  /** Explain how one agent's score in a dimension was reached; shown as the cell's tooltip and description. */
+  function scoreBreakdown(row, dimension) {
+    const c = row.correctness, q = row.quality, v = row.speed;
+    if (dimension === "correctness") return `Accepted ${c.accepted}/${c.finished} attempts (${percent(c.acceptanceRate)}) · tests passed ${c.testsPassed}/${c.tests} (${percent(c.testPassRate)})`;
+    if (dimension === "quality") return `Reviews approved ${q.reviewsApproved}/${q.reviewsApproved + q.reviewsRejected} (${percent(q.reviewApprovalRate)}) · accepted on first try ${percent(q.firstTryRate)} of ${q.firstTries}`;
+    if (dimension === "speed") return `${amount(v.tokensPerSecond, "tokens/s")} median from ${v.speedSamples} results · median time ${amount(v.medianDurationS, "s")}`;
+    return "Mean of the correctness, quality and speed scores that have data";
+  }
+
+  /** Build one score cell: the figure, a meter on a 0-100 track, and a "Best" tag. */
+  function scoreCell(row, dimension) {
+    const value = row.scores[dimension], cell = node("td", value === null ? "score-cell score-empty" : "score-cell");
+    const breakdown = scoreBreakdown(row, dimension);
+    cell.title = breakdown;
+    cell.append(node("span", "score-figure", value === null ? "No data" : String(Math.round(value))));
+    if (row.best.includes(dimension)) cell.append(node("span", "score-best", "Best"));
+    if (value !== null) {
+      const meter = node("span", "score-meter"), fill = node("span", "score-fill");
+      fill.style.width = `${Math.max(2, Math.min(100, value))}%`;
+      meter.setAttribute("aria-hidden", "true"); meter.append(fill); cell.append(meter);
+    }
+    return cell;
+  }
+
+  /** Show the detailed figures behind one agent's scores. */
+  function detailRow(row) {
+    const tr = node("tr", "dashboard-detail"), td = node("td"); td.colSpan = DASHBOARD_COLUMNS.length + 2;
+    const grid = node("div", "dashboard-detail-grid"), c = row.correctness, q = row.quality, v = row.speed, b = row.benchmark;
+    const group = /* Add one titled list of figures to the detail grid. */ (title, items) => {
+      const section = node("div"), list = node("dl");
+      section.append(node("h4", "", title));
+      for (const [label, value] of items) { const item = node("div"); item.append(node("dt", "", label), node("dd", "", value)); list.append(item); }
+      section.append(list); grid.append(section);
+    };
+    const decided = q.reviewsApproved + q.reviewsRejected;
+    group("Correctness", [["Accepted attempts", `${c.accepted} of ${c.finished} (${percent(c.acceptanceRate)})`], ["Test cases passed", c.tests ? `${c.testsPassed} of ${c.tests} (${percent(c.testPassRate)})` : "No tested tasks"]]);
+    group("Quality", [["Reviews approved", decided ? `${q.reviewsApproved} of ${decided} (${percent(q.reviewApprovalRate)})` : "No reviews"], ["Review errors", String(q.reviewErrors)], ["Issues per review", q.issuesPerReview === null ? "—" : String(q.issuesPerReview)], ["Accepted on first try", q.firstTries ? `${percent(q.firstTryRate)} of ${q.firstTries}` : "—"]]);
+    group("Speed", [["Output speed (median)", amount(v.tokensPerSecond, "tokens/s")], ["Time per accepted attempt (median)", amount(v.medianDurationS, "s")], ["Results with a usable timing", String(v.speedSamples)]]);
+    group("Benchmark (FR-9)", b ? [["Coding", String(Math.round(b.coding))], ["Reasoning", String(Math.round(b.reasoning))], ["Context", String(Math.round(b.context))], ["Speed", String(Math.round(b.speed))]] : [["Status", "Not benchmarked"]]);
+    td.append(grid); tr.append(td);
+    return tr;
+  }
+
+  /** Render the leader tiles, the sortable comparison table, and the method note. */
+  function renderDashboard() {
+    const data = dashboard.data;
+    $("dashboardLeaders").replaceChildren(); $("dashboardHead").replaceChildren(); $("dashboardBody").replaceChildren();
+    if (!data) return;
+    const leaders = [["overall", "Best overall"], ["correctness", "Most correct"], ["quality", "Highest quality"], ["speed", "Fastest"]];
+    for (const [dimension, label] of leaders) {
+      const winners = data.agents.filter(/* Agents marked best in this dimension. */ (row) => row.best.includes(dimension));
+      const tile = node("div", "dashboard-tile");
+      tile.append(node("span", "dashboard-tile-label", label), node("strong", "", winners.length ? winners.map(/* Name each leader. */ (row) => row.name).join(", ") : "No data yet"));
+      if (winners.length) tile.append(node("small", "", `Score ${Math.round(winners[0].scores[dimension])}`));
+      $("dashboardLeaders").append(tile);
+    }
+    const head = $("dashboardHead");
+    head.append(node("th", "", "Agent"));
+    for (const [dimension, label] of DASHBOARD_COLUMNS) {
+      const th = node("th"), button = node("button", "dashboard-sort", label);
+      button.type = "button";
+      th.setAttribute("aria-sort", dashboard.sort === dimension ? (dashboard.descending ? "descending" : "ascending") : "none");
+      if (dashboard.sort === dimension) button.append(node("span", "", dashboard.descending ? " ↓" : " ↑"));
+      button.onclick = /* Sort by this dimension; a second click reverses the order. */ () => {
+        dashboard.descending = dashboard.sort === dimension ? !dashboard.descending : true;
+        dashboard.sort = dimension; renderDashboard();
+      };
+      th.append(button); head.append(th);
+    }
+    head.append(node("th", "", "Attempts"));
+    if (!data.agents.length) {
+      const tr = node("tr"), td = node("td", "record-empty", "No specialists yet. Add them in Settings.");
+      td.colSpan = DASHBOARD_COLUMNS.length + 2; tr.append(td); $("dashboardBody").append(tr);
+    }
+    const rows = [...data.agents].sort(/* Missing scores go last in either direction; ties keep the server's ranking. */ (a, b) => {
+      const x = a.scores[dashboard.sort], y = b.scores[dashboard.sort];
+      if (x === null || y === null) return (x === null) - (y === null);
+      return dashboard.descending ? y - x : x - y;
+    });
+    for (const row of rows) {
+      const tr = node("tr"), name = node("th", "dashboard-agent"); name.scope = "row";
+      const toggle = node("button", "dashboard-toggle", row.name); toggle.type = "button";
+      toggle.setAttribute("aria-expanded", String(dashboard.open.has(row.agentId)));
+      toggle.onclick = /* Show or hide this agent's detailed figures. */ () => {
+        if (dashboard.open.has(row.agentId)) dashboard.open.delete(row.agentId); else dashboard.open.add(row.agentId);
+        renderDashboard();
+      };
+      name.append(toggle, node("small", "", `${row.modelName || "No model"} · ${row.role.toLowerCase()} · ${row.online ? "online" : "offline"}`));
+      tr.append(name);
+      for (const [dimension] of DASHBOARD_COLUMNS) tr.append(scoreCell(row, dimension));
+      const attempts = node("td", "dashboard-attempts", String(row.correctness.finished));
+      if (row.smallSample && row.correctness.finished) attempts.append(node("small", "", "few results"));
+      tr.append(attempts);
+      $("dashboardBody").append(tr);
+      if (dashboard.open.has(row.agentId)) $("dashboardBody").append(detailRow(row));
+    }
+    const period = data.days ? `the last ${data.days} days` : "all time";
+    $("dashboardNote").textContent = `Scores run from 0 to 100 and use real tasks from ${period}${data.type ? ` of type ${data.type}` : ""}; benchmark tasks are left out. `
+      + "Correctness: accepted attempts and passed test cases. Quality: approved reviews and attempts accepted on the first try. "
+      + `Speed: median output tokens per second, where ${data.speedTargetTokensPerSecond} tokens/s scores 100. Overall is the mean of the scores that have data. `
+      + `"Best" needs at least ${data.minSample} attempts unless no agent has that many. Select an agent's name for its figures.`;
+  }
+
+  /** Fetch the comparison for the chosen period and task type, ignoring obsolete answers. */
+  async function loadDashboard() {
+    const sequence = ++dashboard.sequence, params = new URLSearchParams({ days: $("dashboardPeriod").value });
+    if ($("dashboardType").value) params.set("type", $("dashboardType").value);
+    $("dashboardError").hidden = true; $("dashboardTable").setAttribute("aria-busy", "true");
+    try {
+      const data = await apiRequest(`/api/agents/comparison/?${params}`);
+      if (sequence !== dashboard.sequence) return;
+      if ($("dashboardType").options.length === 1) for (const type of data.types) $("dashboardType").append(new Option(type.charAt(0) + type.slice(1).toLowerCase(), type));
+      dashboard.data = data; renderDashboard();
+    } catch (error) {
+      if (sequence === dashboard.sequence) { $("dashboardError").textContent = error.message; $("dashboardError").hidden = false; }
+    } finally { if (sequence === dashboard.sequence) $("dashboardTable").setAttribute("aria-busy", "false"); }
+  }
+
+  $("dashboardBtn").onclick = /* Open the agent comparison dashboard with fresh data. */ () => { openDialog("dashboardDialog"); loadDashboard(); };
+  $("dashboardPeriod").onchange = /* Reload the comparison for the chosen period. */ () => loadDashboard();
+  $("dashboardType").onchange = /* Reload the comparison for the chosen task type. */ () => loadDashboard();
+  $("refreshDashboardBtn").onclick = /* Reload the comparison with the latest results. */ () => loadDashboard();
+
   const plans = { projectId: null, items: [], selectedId: null, selected: null, nextOffset: null,
     sequence: 0, pollTimer: null, submission: null, sending: false };
 

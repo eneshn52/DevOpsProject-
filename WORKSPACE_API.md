@@ -36,6 +36,7 @@ All writes require Django CSRF protection. The frontend sends `X-CSRFToken` and 
 | `/api/connections/` | GET, POST | List endpoints or save `name`, `url`, and optional `key` |
 | `/api/connections/{uuid}/` | PATCH, DELETE | Edit/remove; `clearKey: true` removes a saved key |
 | `/api/agents/` | GET, POST | Specialists with `name`, `modelName`, `apiId`, and `role`. Responses include `status`, `online` (heartbeat within 30 s), `lastHeartbeat`, and `lastSeenSeconds` (`null` if never) |
+| `/api/agents/comparison/` | GET | FR-27 dashboard: every specialist's correctness, quality, speed and overall scores (0-100, `null` without data) with the figures behind them. `days` is `7`, `30` (default) or `all`; optional `type` filters by task type. See `fr-27-agent-dashboard.md` |
 | `/api/agents/{id}/` | PATCH, DELETE | Edit or remove a specialist |
 | `/api/agents/{id}/heartbeat/` | POST | Worker heartbeat every 10 s: `alive`, `status` (`IDLE`/`BUSY`), `currentTaskId` (required while busy). No CSRF token needed. Specialists silent for 30 s are marked `OFFLINE` |
 | `/api/master/` | GET, PUT, DELETE | Read, configure, or remove the single master |
