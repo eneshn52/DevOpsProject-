@@ -23,6 +23,7 @@ from django_modules import task_planning
 from django_modules import agent_heartbeat
 from django_modules import task_distribution
 from django_modules import task_execution
+from django_modules import agent_dashboard
 
 urlpatterns = [
     path('api/agents/<int:agent_id>/tasks/<int:task_id>/test-result/', task_distribution.test_result),
@@ -46,6 +47,7 @@ urlpatterns = [
     path('api/connections/', workspace_api.connections, name='connections'),
     path('api/connections/<uuid:connection_id>/', workspace_api.connection_detail, name='connection_detail'),
     path('api/agents/', workspace_api.agents, name='agents'),
+    path('api/agents/comparison/', agent_dashboard.agent_comparison, name='agent_comparison'),
     path('api/agents/<int:agent_id>/', workspace_api.agent_detail, name='agent_detail'),
     path('api/agents/<int:agent_id>/heartbeat/', task_execution.for_worker()(agent_heartbeat.heartbeat), name='agent_heartbeat'),
     path('api/agents/<int:agent_id>/heartbeat', task_execution.for_worker()(agent_heartbeat.heartbeat), name='agent_heartbeat_no_slash'),
