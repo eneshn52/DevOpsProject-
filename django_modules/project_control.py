@@ -44,7 +44,7 @@ def project_tasks(project):
 
     Partial-docs tasks (FR-29) are left alone: they exist to describe a cancelled project.
     """
-    return Task.objects.select_for_update().filter(project=project).exclude(docs_run__kind='PARTIAL')
+    return Task.objects.select_for_update(of=('self',)).filter(project=project).exclude(docs_run__kind='PARTIAL')
 
 
 def pause(project):
