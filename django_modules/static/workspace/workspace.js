@@ -288,7 +288,7 @@
     });
   });
 
-  const plans = { projectId: null, items: [], selectedId: null, selected: null, nextOffset: null,
+  const plans = { projectId: null, items: [], selectedId: null, selected: null, progress: null, nextOffset: null,
     sequence: 0, pollTimer: null, submission: null, sending: false };
 
   /** Update planning controls to reflect generation and saved master configuration. */
@@ -339,10 +339,198 @@
     return section;
   }
 
+  function renderProjectProgress(progress) {
+    const section = $("projectProgress");
+    section.replaceChildren(node("h3", "", "Project progress"));
+    if (!progress) {
+      section.append(node("p", "project-progress-empty", "Loading project task status..."));
+      return;
+    }
+
+    const summary = node("div", "project-progress-summary");
+    summary.append(node("span", "", `${progress.completed} of ${progress.total} tasks completed`),
+      node("strong", "", `${progress.percent}%`));
+    const track = node("div", "project-progress-track");
+    const fill = node("div", "project-progress-fill");
+    fill.style.width = `${Math.max(0, Math.min(100, progress.percent))}%`;
+    track.setAttribute("role", "progressbar");
+    track.setAttribute("aria-label", "Completed project tasks");
+    track.setAttribute("aria-valuemin", "0");
+    track.setAttribute("aria-valuemax", "100");
+    track.setAttribute("aria-valuenow", String(progress.percent));
+    track.append(fill);
+    section.append(summary, track);
+
+    const labels = { PENDING: "Pending", ASSIGNED: "Assigned", IN_PROGRESS: "In progress",
+      COMPLETED: "Completed", FAILED: "Failed", OTHER: "Other" };
+    const states = node("div", "project-progress-states");
+    for (const [status, label] of Object.entries(labels)) {
+      if (status === "OTHER" && !progress.states[status]) continue;
+      const card = node("div", `project-progress-state status-${status.toLowerCase()}`);
+      card.append(node("strong", "", String(progress.states[status] || 0)), node("span", "", label));
+      states.append(card);
+    }
+    section.append(states);
+  }
+
+  function renderDependencyGraph(plan) {
+    const section = node("section", "task-graph-section");
+    section.append(node("h4", "", "Task dependency graph"),
+      node("p", "task-graph-help", "Arrows point from prerequisite tasks to the tasks that depend on them. Select a task to view its details."));
+    const tasks = plan.tasks || [];
+    if (!tasks.length) {
+      section.append(node("p", "record-empty", "This plan has no tasks to display."));
+      return section;
+    }
+
+    const keyOf = (task) => task.key || String(task.id);
+    const taskByKey = new Map(tasks.map((task) => [keyOf(task), task]));
+    const dependencies = (task) => (task.dependsOn || []).filter((key) => taskByKey.has(key));
+    const levels = new Map(), pending = new Set(tasks);
+    while (pending.size) {
+      const ready = tasks.filter((task) => pending.has(task) &&
+        dependencies(task).every((key) => levels.has(key)));
+      const layer = ready.length ? ready : [...pending];
+      for (const task of layer) {
+        const parents = dependencies(task);
+        levels.set(keyOf(task), parents.length
+          ? Math.max(...parents.map((key) => levels.get(key) ?? -1)) + 1
+          : 0);
+        pending.delete(task);
+      }
+    }
+
+    const columns = new Map();
+    for (const task of tasks) {
+      const level = levels.get(keyOf(task));
+      if (!columns.has(level)) columns.set(level, []);
+      columns.get(level).push(task);
+    }
+    const nodeWidth = 210, nodeHeight = 76, columnGap = 76, rowGap = 22;
+    const positions = new Map();
+    for (const [level, column] of columns) {
+      column.forEach((task, row) => positions.set(keyOf(task), {
+        x: 24 + level * (nodeWidth + columnGap),
+        y: 20 + row * (nodeHeight + rowGap),
+      }));
+    }
+    const width = 48 + (columns.size - 1) * (nodeWidth + columnGap) + nodeWidth;
+    const rows = Math.max(...[...columns.values()].map((column) => column.length));
+    const height = 40 + rows * nodeHeight + Math.max(0, rows - 1) * rowGap;
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.classList.add("task-dependency-graph");
+    svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    svg.setAttribute("width", String(width));
+    svg.setAttribute("height", String(height));
+    svg.setAttribute("role", "group");
+    svg.setAttribute("aria-label", `Dependency graph for ${plan.title || "selected plan"}`);
+
+    const defs = document.createElementNS(svg.namespaceURI, "defs");
+    const marker = document.createElementNS(svg.namespaceURI, "marker");
+    marker.setAttribute("id", "task-dependency-arrow");
+    marker.setAttribute("markerWidth", "8");
+    marker.setAttribute("markerHeight", "8");
+    marker.setAttribute("refX", "7");
+    marker.setAttribute("refY", "4");
+    marker.setAttribute("orient", "auto");
+    const arrow = document.createElementNS(svg.namespaceURI, "path");
+    arrow.setAttribute("class", "dependency-arrow");
+    arrow.setAttribute("d", "M0,0 L8,4 L0,8 Z");
+    marker.append(arrow);
+    defs.append(marker);
+    svg.append(defs);
+
+    for (const task of tasks) {
+      const target = positions.get(keyOf(task));
+      for (const dependency of dependencies(task)) {
+        const source = positions.get(dependency);
+        const startX = source.x + nodeWidth, startY = source.y + nodeHeight / 2;
+        const endX = target.x, endY = target.y + nodeHeight / 2;
+        const curve = (startX + endX) / 2;
+        const edge = document.createElementNS(svg.namespaceURI, "path");
+        edge.setAttribute("class", "dependency-edge");
+        edge.setAttribute("d", `M ${startX} ${startY} C ${curve} ${startY}, ${curve} ${endY}, ${endX} ${endY}`);
+        edge.setAttribute("marker-end", "url(#task-dependency-arrow)");
+        const description = document.createElementNS(svg.namespaceURI, "title");
+        description.textContent = `${taskByKey.get(dependency).title} is a prerequisite for ${task.title}`;
+        edge.append(description);
+        svg.append(edge);
+      }
+    }
+
+    for (const task of tasks) {
+      const position = positions.get(keyOf(task));
+      const group = document.createElementNS(svg.namespaceURI, "g");
+      group.classList.add("dependency-node", `status-${String(task.status).toLowerCase()}`);
+      group.setAttribute("transform", `translate(${position.x} ${position.y})`);
+      group.setAttribute("role", "button");
+      group.setAttribute("tabindex", "0");
+      group.setAttribute("aria-label", `${task.title}, ${String(task.status).replace(/_/g, " ").toLowerCase()}. Open task details.`);
+      const title = document.createElementNS(svg.namespaceURI, "title");
+      title.textContent = `${task.key} — ${task.title} · ${task.status}`;
+      const rect = document.createElementNS(svg.namespaceURI, "rect");
+      rect.setAttribute("width", String(nodeWidth));
+      rect.setAttribute("height", String(nodeHeight));
+      rect.setAttribute("rx", "8");
+      const titleText = document.createElementNS(svg.namespaceURI, "text");
+      titleText.classList.add("dependency-node-title");
+      titleText.setAttribute("x", "12");
+      titleText.setAttribute("y", "27");
+      titleText.textContent = task.title.length > 27 ? `${task.title.slice(0, 27)}…` : task.title;
+      const keyText = document.createElementNS(svg.namespaceURI, "text");
+      keyText.classList.add("dependency-node-status");
+      keyText.setAttribute("x", "12");
+      keyText.setAttribute("y", "45");
+      keyText.textContent = task.key;
+      const statusText = document.createElementNS(svg.namespaceURI, "text");
+      statusText.classList.add("dependency-node-status");
+      statusText.setAttribute("x", "12");
+      statusText.setAttribute("y", "64");
+      statusText.textContent = String(task.status).replace(/_/g, " ");
+      const openTaskDetails = () => {
+        const details = $(`plan-task-${task.id}`);
+        if (details) {
+          details.open = true;
+          details.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      };
+      group.addEventListener("click", openTaskDetails);
+      group.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          openTaskDetails();
+        }
+      });
+      group.append(title, rect, titleText, keyText, statusText);
+      svg.append(group);
+    }
+
+    const scroll = node("div", "task-graph-scroll");
+    scroll.setAttribute("role", "region");
+    scroll.setAttribute("aria-label", "Scrollable task dependency graph");
+    scroll.setAttribute("tabindex", "0");
+    scroll.append(svg);
+    section.append(scroll);
+    const legend = node("ul", "task-graph-legend");
+    for (const [label, className] of [["Pending", ""], ["Assigned", ""], ["In progress / Completed", "legend-progress"], ["Failed", "legend-failed"]]) {
+      const item = node("li"), swatch = node("i", className);
+      item.append(swatch, node("span", "", label));
+      legend.append(item);
+    }
+    section.append(legend);
+    return section;
+  }
+
   /** Render saved task instructions and dependencies using safe text elements. */
   function renderPlan(plan) {
+    const content = document.querySelector(".plans-content");
+    const contentScrollTop = content.scrollTop;
+    const previousGraph = content.querySelector(".task-graph-scroll");
+    const graphScrollLeft = previousGraph?.scrollLeft || 0;
+    const openTaskIds = [...content.querySelectorAll(".plan-task[open]")].map((details) => details.id);
     plans.selected = plan; plans.selectedId = plan?.id || null;
     $("planResult").replaceChildren(); $("planError").hidden = true;
+    renderProjectProgress(plans.progress);
     clearTimeout(plans.pollTimer);
     if (!plan) {
       $("planResult").append(node("p", "record-empty", "Generate a plan to see its tasks and dependencies."));
@@ -354,8 +542,10 @@
       $("planResult").append(summary);
       if (plan.error) showPlanError(new Error(plan.error));
       if (plan.status === "READY") $("planResult").append(renderIntegration(plan, completed));
+      $("planResult").append(renderDependencyGraph(plan));
       for (const task of plan.tasks || []) {
         const details = node("details", "plan-task"), heading = node("summary", "", `${task.key} — ${task.title}`);
+        details.id = `plan-task-${task.id}`;
         heading.append(node("small", "", `${task.type} · ${task.status}`)); details.append(heading);
         details.append(node("p", "", task.instructions));
         if (task.workerContext) details.append(node("h4", "", "Task-specific worker context"), node("p", "", task.workerContext));
@@ -368,10 +558,21 @@
         details.append(node("h4", "", "Acceptance criteria"), criteria);
         $("planResult").append(details);
       }
-      if (plans.items.some(/* Keep history current until all visible generation attempts have finished. */ (item) => item.status === "GENERATING") && $("plansDialog").open) {
-        plans.pollTimer = setTimeout(/* Reload persisted generation state after a page reload or another client submission. */ () => loadPlanHistory().catch(showPlanError), 1800);
+      for (const id of openTaskIds) {
+        const details = $(id);
+        if (details) details.open = true;
+      }
+      const currentGraph = content.querySelector(".task-graph-scroll");
+      if (currentGraph) currentGraph.scrollLeft = graphScrollLeft;
+      content.scrollTop = contentScrollTop;
+      const generating = plans.items.some((item) => item.status === "GENERATING");
+      const projectExecuting = plans.progress?.states?.ASSIGNED > 0 || plans.progress?.states?.IN_PROGRESS > 0;
+      const executing = projectExecuting || (plan.tasks || []).some((task) => ["ASSIGNED", "IN_PROGRESS"].includes(task.status));
+      if ((generating || executing) && $("plansDialog").open) {
+        plans.pollTimer = setTimeout(() => loadPlanHistory(false, plan.id).catch(showPlanError), generating ? 1800 : 3000);
       }
     }
+    if (!plan) content.scrollTop = contentScrollTop;
     syncPlanControls();
   }
 
@@ -383,6 +584,7 @@
     const data = await apiRequest(`/api/projects/${projectId}/plans/?offset=${offset}`);
     if (sequence !== plans.sequence || !$("plansDialog").open) return;
     plans.items = append ? [...plans.items, ...data.items] : data.items;
+    plans.progress = data.progress;
     plans.nextOffset = data.nextOffset;
     $("planPicker").replaceChildren();
     for (const plan of plans.items) $("planPicker").append(new Option(`${plan.title || plan.request.slice(0, 60)} · ${plan.status === "READY" ? "Saved" : plan.status === "FAILED" ? "Failed" : "Generating"}`, plan.id));
@@ -397,7 +599,7 @@
     if (!workspaceReady) { toast("Wait for the workspace to connect."); return; }
     if (!state.projectId) { $("newProjectBtn").click(); return; }
     if (plans.projectId !== state.projectId) {
-      plans.projectId = state.projectId; plans.items = []; plans.selectedId = null; plans.selected = null;
+      plans.projectId = state.projectId; plans.items = []; plans.selectedId = null; plans.selected = null; plans.progress = null;
       $("planRequest").value = $("input").value.slice(0, 8000);
       $("planPicker").replaceChildren(new Option("Loading saved plans...", ""));
       renderPlan(null);

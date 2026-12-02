@@ -227,10 +227,41 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(4px); }
 .plan-history { margin-top: 25px; padding-top: 20px; border-top: 1px solid var(--border); }
 .plans-content .plan-history-controls select { flex: 1; width: auto; margin: 0; min-width: 120px; }
 .plan-error { color: var(--error); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.project-progress { margin: 20px 0; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--canvas); }
+.project-progress h3 { margin: 0 0 6px; font-size: 13px; font-weight: 500; }
+.project-progress-summary { display: flex; justify-content: space-between; gap: 12px; color: var(--secondary); font-size: 11px; }
+.project-progress-track { height: 7px; margin: 11px 0 13px; overflow: hidden; border-radius: 99px; background: var(--elevated); }
+.project-progress-fill { height: 100%; border-radius: inherit; background: var(--online); transition: width .2s ease; }
+.project-progress-states { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.project-progress-state { min-width: 0; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.project-progress-state strong, .project-progress-state span { display: block; overflow: hidden; text-overflow: ellipsis; }
+.project-progress-state strong { font-size: 14px; font-weight: 500; }
+.project-progress-state span { margin-top: 3px; color: var(--muted); font-size: 9px; }
 .plan-summary { margin: 22px 0; }
 .plan-summary h3 { font-size: 17px; font-weight: 500; margin: 0 0 8px; }
 .plan-summary p { font-size: 12px; color: var(--secondary); white-space: pre-wrap; overflow-wrap: anywhere; }
 .plan-summary small { display: block; color: var(--muted); font-size: 11px; }
+.task-graph-section { margin: 18px 0 22px; }
+.task-graph-section h4 { margin: 0 0 9px; font-size: 12px; font-weight: 500; }
+.task-graph-help { margin: 0 0 10px; color: var(--muted); font-size: 10px; }
+.task-graph-scroll { overflow: auto; padding: 8px 0 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--canvas); }
+.task-graph-scroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.task-dependency-graph { display: block; max-width: none; }
+.dependency-edge { fill: none; stroke: var(--muted); stroke-width: 1.5; }
+.dependency-arrow { fill: var(--muted); }
+.dependency-node { cursor: pointer; outline: none; }
+.dependency-node rect { fill: var(--surface); stroke: var(--border); stroke-width: 1.5; }
+.dependency-node.status-assigned rect { stroke: var(--accent); }
+.dependency-node.status-in_progress rect, .dependency-node.status-completed rect { stroke: var(--online); }
+.dependency-node.status-failed rect { stroke: var(--error); }
+.dependency-node:focus rect, .dependency-node:hover rect { stroke: var(--text); stroke-width: 2.5; }
+.dependency-node-title { fill: var(--text); font: 11px var(--font); }
+.dependency-node-status { fill: var(--muted); font: 9px var(--font); }
+.task-graph-legend { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 10px 0 0; padding: 0; list-style: none; }
+.task-graph-legend li { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 9px; }
+.task-graph-legend i { width: 8px; height: 8px; border: 1px solid var(--muted); border-radius: 2px; }
+.task-graph-legend .legend-progress { border-color: var(--online); }
+.task-graph-legend .legend-failed { border-color: var(--error); }
 .plan-task { padding: 15px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
 .plan-task summary { cursor: pointer; font-size: 13px; font-weight: 500; }
 .plan-task summary small { font-weight: 400; color: var(--muted); font-size: 10px; margin-left: 8px; }
@@ -317,6 +348,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(4px); }
   .suggestion .suggestion-arrow { display: none; }
 }
 @media (max-width: 760px) {
+  .project-progress-states { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .workspace, .workspace.sidebar-collapsed { grid-template-columns: minmax(0,1fr); }
   .sidebar, .sidebar-collapsed .sidebar { display: none; position: fixed; top: 0; left: 0; bottom: 0; width: min(280px,85vw); z-index: 20; }
   .sidebar-open .sidebar { display: flex; }

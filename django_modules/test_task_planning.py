@@ -348,6 +348,32 @@ class TaskPlanningTests(TestCase):
         self.assertEqual(self.client.get(self.url).status_code, 404)
         self.assertEqual(self.post().status_code, 404)
 
+    def test_plan_history_includes_project_task_progress_without_other_projects(self):
+        """Summarize every project task for the dashboard, regardless of plan or history page."""
+        for status in ['COMPLETED', 'COMPLETED', 'IN_PROGRESS', 'PENDING', 'FAILED']:
+            Task.objects.create(project=self.project, title=status, status=status)
+        other = Project.objects.create(name='Other project')
+        Task.objects.create(project=other, title='Other project task', status='COMPLETED')
+
+        progress = self.client.get(self.url).json()['data']['progress']
+
+        self.assertEqual(progress, {
+            'total': 5,
+            'completed': 2,
+            'percent': 40,
+            'states': {'PENDING': 1, 'ASSIGNED': 0, 'IN_PROGRESS': 1, 'COMPLETED': 2, 'FAILED': 1, 'OTHER': 0},
+        })
+
+    def test_empty_project_dashboard_progress_is_zero(self):
+        progress = self.client.get(self.url).json()['data']['progress']
+
+        self.assertEqual(progress, {
+            'total': 0,
+            'completed': 0,
+            'percent': 0,
+            'states': {'PENDING': 0, 'ASSIGNED': 0, 'IN_PROGRESS': 0, 'COMPLETED': 0, 'FAILED': 0, 'OTHER': 0},
+        })
+
     def test_csrf_and_workspace_access_rules_apply_to_plans(self):
         """Require CSRF for writes and staff authentication for remote clients."""
         self.assertEqual(self.post(client=Client(enforce_csrf_checks=True)).status_code, 403)

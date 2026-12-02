@@ -240,8 +240,18 @@ def project_plans(request, project_id):
         if offset < 0:
             raise APIError('Use a nonnegative plan history offset.')
         rows = list(project.task_plans.annotate(task_count=Count('tasks')).order_by('-created_at', '-id')[offset:offset + 21])
+        states = {status: 0 for status, _ in Task.STATUS_CHOICES}
+        states['OTHER'] = 0
+        for row in project.tasks.values('status').annotate(count=Count('pk')):
+            status = row['status'] if row['status'] in states else 'OTHER'
+            states[status] = row['count']
+        total = sum(states.values())
+        completed = states.get('COMPLETED', 0)
         return {'items': [plan_json(plan) for plan in rows[:20]],
-                'nextOffset': offset + 20 if len(rows) > 20 else None}
+                'nextOffset': offset + 20 if len(rows) > 20 else None,
+                'progress': {'total': total, 'completed': completed,
+                             'percent': round(completed * 100 / total) if total else 0,
+                             'states': states}}
     data = payload(request, {'id', 'request'}, max_bytes=40000)
     identifier = uuid_value(data.get('id'))
     request_text = text(data, 'request', limit=8000, required=True)
