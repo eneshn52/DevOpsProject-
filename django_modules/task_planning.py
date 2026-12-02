@@ -137,6 +137,8 @@ def reserve_plan(project_id, identifier, request_text):
     with transaction.atomic():
         project = Project.objects.select_for_update().get(pk=project_id, archived_at__isnull=True)
         expire_plans(project.pk)
+        if project.status == 'CANCELLED':  # FR-30
+            raise APIError('This project was cancelled. Create a new project to plan more work.', 409, 'PROJECT_CANCELLED')
         previous = TaskPlan.objects.filter(pk=identifier).first()
         if previous:
             if previous.project_id != project.pk or previous.request_text != request_text:

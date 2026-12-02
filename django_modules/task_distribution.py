@@ -39,12 +39,19 @@ def ready_tasks():
     """PENDING tasks whose dependencies are all COMPLETED, oldest first.
 
     Tasks in archived projects or in plans that are not saved (still generating or failed) are left out.
+    FR-30: tasks of paused or cancelled projects are left out too, except a cancelled project's
+    partial-docs task (FR-29), which waits until no task of the project is still running.
     """
     unfinished_dependency = (TaskDependency.objects.filter(task=OuterRef('pk'))
                              .exclude(depends_on__status='COMPLETED'))
+    still_running = Task.objects.filter(project=OuterRef('project'), docs_run__isnull=True,
+                                        status__in=ACTIVE_STATUSES)
+    partial_docs = Q(docs_run__kind='PARTIAL')
     return list(Task.objects.filter(status='PENDING')
                 .filter(Q(project__isnull=True) | Q(project__archived_at__isnull=True))
                 .filter(Q(plan__isnull=True) | Q(plan__status='READY'))
+                .exclude(Q(project__status='PAUSED') | (Q(project__status='CANCELLED') & ~partial_docs))
+                .exclude(partial_docs & Exists(still_running))
                 .exclude(Exists(unfinished_dependency))
                 .order_by('created_at', 'pk'))
 

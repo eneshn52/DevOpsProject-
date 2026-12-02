@@ -168,3 +168,7 @@ FR16_TASK_TIMEOUT = int(os.getenv('FR16_TASK_TIMEOUT', '180'))
 # FR-18: local Git repo for generated code, one branch per project. Kept OUTSIDE this
 # repository (next to it by default). Set GENERATED_REPO_DIR="" to turn committing off.
 GENERATED_REPO_DIR = os.getenv('GENERATED_REPO_DIR', str(BASE_DIR.parent / 'generated-projects'))
+
+# FR-29: the agents write the docs after each completed integration
+DOCS_AUTO_GENERATE = os.getenv('DOCS_AUTO_GENERATE', 'True').lower() in ('true', '1', 'yes')
+DOCS_CONTEXT_BYTES = int(os.getenv('DOCS_CONTEXT_BYTES', '2400'))

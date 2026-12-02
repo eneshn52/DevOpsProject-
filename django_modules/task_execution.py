@@ -9,7 +9,8 @@ from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 
 from .agent_profiles import refresh_profile
-from .models import Agent, Metric, Task, WorkerTaskResult
+from .docs_generation import refresh_docs_task
+from .models import Agent, Metric, Project, Task, WorkerTaskResult
 from .task_results import check_answer, job_format, needs_files, result_instructions, save_artifact
 from django_modules.workspace_api import APIError, payload
 
@@ -40,7 +41,8 @@ def for_worker(strict=False):
                     body = json.loads(request.body)
                     task_id = body.get('currentTaskId') if isinstance(body, dict) else None
                     if task_id is not None and (isinstance(task_id, bool) or not str(task_id).isdigit() or
-                            not Task.objects.filter(pk=int(task_id), assigned_agent_id=agent_id, status='IN_PROGRESS').exists()):
+                            not Task.objects.filter(pk=int(task_id), assigned_agent_id=agent_id,
+                                                    status__in=('IN_PROGRESS', 'CANCELLED')).exists()):
                         return JsonResponse({'error': 'Cannot report another agent task.'}, status=403)
                 except (ValueError, UnicodeDecodeError):
                     return JsonResponse({'error': 'Invalid JSON.'}, status=400)
@@ -137,6 +139,9 @@ def start(request, agent_id, task_id):
             raise APIError('Task must be assigned before execution.', 409, 'TASK_NOT_ASSIGNED')
         if task.dependencies.exclude(depends_on__status='COMPLETED').exists():
             raise APIError('Task dependencies are not complete.', 409, 'DEPENDENCIES_PENDING')
+        if task.project_id and task.project.status in Project.STOPPED_STATUSES and not (
+                task.docs_run_id and task.docs_run.kind == 'PARTIAL'):
+            raise APIError(f'The project is {task.project.status.lower()}.', 409, 'PROJECT_STOPPED')
         previous = WorkerTaskResult.objects.filter(task=task, attempt=task.attempts).first()
         if previous:
             if previous.agent_id != agent.pk or previous.status != 'RUNNING':
@@ -146,6 +151,7 @@ def start(request, agent_id, task_id):
             raise APIError('Worker already has an active execution.', 409, 'WORKER_BUSY')
         if not agent.ai_model:
             raise APIError('Configure the worker model first.', 409, 'MODEL_REQUIRED')
+        refresh_docs_task(task)  # FR-29: a partial-docs task describes the project as it is now
         context = agent.context_window or agent.ai_model.max_context or 4096
         prompt = f'Task: {task.title}\nInstructions:\n{task.instructions}\nExpected output:\n{task.expected_output}'
         if task.acceptance_criteria:
@@ -216,6 +222,8 @@ def result(request, agent_id, task_id):
         execution = WorkerTaskResult.objects.select_for_update().get(task=task, agent=agent, attempt=data['attempt'])
         if str(execution.lease) != data['lease']:
             raise APIError('Execution lease does not match.', 409, 'STALE_LEASE')
+        if execution.status == 'CANCELLED' or task.status == 'CANCELLED':
+            raise APIError('The project was cancelled; this result was discarded.', 409, 'TASK_CANCELLED')
         if execution.status != 'RUNNING':
             if execution.result != data:
                 raise APIError('A final result already exists.', 409, 'RESULT_CONFLICT')

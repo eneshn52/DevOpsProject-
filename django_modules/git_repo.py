@@ -130,3 +130,16 @@ def commit_files(repo_dir, branch, files, message):
             raise GitError(f'git diff --cached --quiet failed: {diff.stderr.strip()}')
         git(repo_dir, 'commit', '-m', message)
         return git(repo_dir, 'rev-parse', 'HEAD')
+
+
+def tag_branch(repo_dir, branch, tag, message):
+    """FR-30: put an annotated tag on the tip of a project branch. Return the tagged commit id.
+
+    Raises GitError when the branch does not exist (nothing was ever committed for the project).
+    """
+    with _lock:
+        ensure_repo(repo_dir)
+        if not git(repo_dir, 'branch', '--list', branch):
+            raise GitError(f'branch {branch} does not exist')
+        git(repo_dir, 'tag', '-a', tag, branch, '-m', message)
+        return git(repo_dir, 'rev-parse', f'{tag}^{{commit}}')
