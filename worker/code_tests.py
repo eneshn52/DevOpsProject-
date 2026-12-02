@@ -5,8 +5,11 @@ import urllib.request
 
 if __package__:
     from .code_review import review_code
+    from .measurement import begin_call, record_usage, measurement
 else:
     from code_review import review_code
+    from measurement import begin_call, record_usage, measurement
+
 
 from pydantic_monty import CollectStreams, Monty, MontyError, MontyRuntimeError, MontySyntaxError
 
@@ -62,7 +65,7 @@ def test_code(source, cases):
             'exitCode': 0 if status == 'passed' else 1}
 
 
-def generate(config, model, task):
+def generate(config, model, task, calls=None):
     prompt = ('Write a pure Python function solve(value) for the following task. Return a JSON object '
               'with a single "source" string. Use builtins only.\n' +
               json.dumps({k: task.get(k) for k in ('title', 'instructions', 'expectedOutput', 'acceptanceCriteria', 'workerContext', 'prerequisiteOutputs')}))
@@ -73,8 +76,11 @@ def generate(config, model, task):
         headers['Authorization'] = 'Bearer ' + config['ollama_key']
     req = urllib.request.Request(config['ollama_url'].rstrip('/') + '/api/generate',
                                  json.dumps(body).encode(), headers)
+    call = begin_call(calls, 'generation')
     with urllib.request.urlopen(req, timeout=180) as response:
-        source = json.loads(json.loads(response.read(262145))['response'])['source']
+        envelope = json.loads(response.read(262145))
+        record_usage(call, envelope)
+        source = json.loads(envelope['response'])['source']
     if not isinstance(source, str) or not source.strip() or len(source.encode()) > 32768:
         raise ValueError('Expected a nonempty source string of at most 32 KiB.')
     return source
@@ -82,13 +88,15 @@ def generate(config, model, task):
 
 def execute(config, model, task):
     started = time.monotonic()
+    calls = []
     source = ''
     try:
-        source = generate(config, model, task)
+        source = generate(config, model, task, calls)
         result = test_code(source, task['testCases'])
     except (KeyError, TypeError, ValueError, OSError) as exc:
         result = {'status': 'error', 'detail': str(exc)[:1024], 'cases': [], 'exitCode': 1,
                   'duration': time.monotonic() - started}
     report = dict(result, source=source, attempt=task['attempt'])
-    report['review'] = review_code(config, model, task, report)
+    report['review'] = review_code(config, model, task, report, calls)
+    report['measurement'] = measurement(calls, time.monotonic() - started)
     return report
