@@ -27,6 +27,7 @@ from django_modules import project_control
 from django_modules import docs_generation
 
 urlpatterns = [
+    path('api/agents/<int:agent_id>/tasks/<int:task_id>/test-result/', task_distribution.test_result),
     path('api/agents/<int:agent_id>/execution-profile/', task_execution.profile, name='worker_execution_profile'),
     path('api/agents/<int:agent_id>/tasks/<int:task_id>/start/', task_execution.start, name='worker_task_start'),
     path('api/agents/<int:agent_id>/tasks/<int:task_id>/result/', task_execution.result, name='worker_task_result'),

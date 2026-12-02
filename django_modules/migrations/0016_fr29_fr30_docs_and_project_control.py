@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("django_modules", "0012_agent_profile"),
+        ("django_modules", "0015_merge_task_code_tests"),
     ]
 
     operations = [

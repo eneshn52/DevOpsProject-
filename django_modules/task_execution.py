@@ -8,10 +8,14 @@ from django.db import transaction
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 
+from .task_distribution import prerequisite_context, task_json
 from .agent_profiles import refresh_profile
 from .docs_generation import refresh_docs_task
-from .models import Agent, Metric, Project, Task, WorkerTaskResult
-from .task_results import check_answer, job_format, needs_files, result_instructions, save_artifact
+from .models import Agent, Metric, Project, Task, TaskOutputConflict, TaskPlan, WorkerTaskResult
+from .task_results import (check_answer, check_resolver_answer, job_format,
+                           needs_files, result_instructions, save_artifact)
+from .task_retry import after_failure, fail_execution, retry_note, retry_seed
+from worker.code_review import valid as valid_review
 from django_modules.workspace_api import APIError, payload
 
 # FR-16-only access boundary. Existing view implementations remain unchanged.
@@ -98,18 +102,7 @@ def endpoint(*methods):
 def expire_executions(agent):
     """Caller holds the agent lock. Expiration is checked on worker requests."""
     for execution in WorkerTaskResult.objects.filter(agent=agent, status='RUNNING', deadline__lt=timezone.now()):
-        execution.status, execution.error = 'FAILED', 'Execution deadline exceeded.'
-        execution.completed_at = timezone.now()
-        execution.save(update_fields=['status', 'error', 'completed_at'])
-        Task.objects.filter(pk=execution.task_id, assigned_agent=agent, attempts=execution.attempt, status='IN_PROGRESS').update(status='FAILED')
-        Metric.objects.create(task=execution.task, agent=agent, model=execution.model_name, success=False,
-                              duration_s=(execution.completed_at - execution.started_at).total_seconds())
-        from .benchmarking import record_case_result
-        record_case_result(execution.task, execution)
-        refresh_profile(agent)  # FR-10: a timed-out attempt counts as a failure
-        if agent.current_task_id == execution.task_id:
-            agent.current_task, agent.status = None, 'IDLE'
-            agent.save(update_fields=['current_task', 'status'])
+        fail_execution(execution, 'Execution deadline exceeded.', agent)  # FR-23: retried if attempts remain
 
 
 def job_json(execution):
@@ -118,6 +111,8 @@ def job_json(execution):
             'context_window': execution.context_window,
             'timeout_s': max(1, int((execution.deadline - timezone.now()).total_seconds()))}
     answer_format = job_format(execution.task)
+    if execution.task.test_cases is not None:
+        data['testTask'] = dict(task_json(execution.task), executionPrompt=execution.prompt)
     if answer_format:  # FR-18: project tasks answer in the agreed JSON shape
         data['format'] = answer_format
     return sign_job(data, execution.agent_id)
@@ -137,11 +132,23 @@ def start(request, agent_id, task_id):
             raise APIError('This task belongs to another worker.', 403, 'WRONG_WORKER')
         if task.status not in {'ASSIGNED', 'IN_PROGRESS'}:
             raise APIError('Task must be assigned before execution.', 409, 'TASK_NOT_ASSIGNED')
-        if task.dependencies.exclude(depends_on__status='COMPLETED').exists():
+        dependencies = list(task.dependencies.select_related('depends_on').order_by('depends_on_id'))
+        if any(edge.depends_on.status != 'COMPLETED' for edge in dependencies):
             raise APIError('Task dependencies are not complete.', 409, 'DEPENDENCIES_PENDING')
         if task.project_id and task.project.status in Project.STOPPED_STATUSES and not (
                 task.docs_run_id and task.docs_run.kind == 'PARTIAL'):
             raise APIError(f'The project is {task.project.status.lower()}.', 409, 'PROJECT_STOPPED')
+        conflicts = TaskOutputConflict.objects.filter(resolver_task=task)
+        is_resolver = conflicts.exists()
+        if is_resolver:
+            if task.plan_id:
+                TaskPlan.objects.select_for_update().get(pk=task.plan_id)
+            else:
+                Project.objects.select_for_update().get(pk=task.project_id)
+        source_task_ids = set()
+        if is_resolver:
+            for conflict in conflicts.prefetch_related('artifacts'):
+                source_task_ids.update(conflict.artifacts.values_list('task_id', flat=True))
         previous = WorkerTaskResult.objects.filter(task=task, attempt=task.attempts).first()
         if previous:
             if previous.agent_id != agent.pk or previous.status != 'RUNNING':
@@ -154,10 +161,20 @@ def start(request, agent_id, task_id):
         refresh_docs_task(task)  # FR-29: a partial-docs task describes the project as it is now
         context = agent.context_window or agent.ai_model.max_context or 4096
         prompt = f'Task: {task.title}\nInstructions:\n{task.instructions}\nExpected output:\n{task.expected_output}'
+        if task.worker_context:
+            prompt += '\nTask-specific context:\n' + task.worker_context
         if task.acceptance_criteria:
             prompt += '\nAcceptance criteria:\n' + '\n'.join(map(str, task.acceptance_criteria))
+        prerequisite_outputs = prerequisite_context(task, exclude=source_task_ids)
+        if prerequisite_outputs:
+            prompt += '\nDirect prerequisite outputs:\n' + prerequisite_outputs
+        prompt += retry_note(task)  # FR-23: a retry is told why the last attempt failed
         if needs_files(task):
             prompt += result_instructions(task)
+        if task.test_cases is not None:
+            prompt += ('\nImplement solve(value) as pure Python using builtins. '
+                       + ('Return exactly one .py file in the required files array.' if needs_files(task)
+                          else 'Return only raw Python source without Markdown fences.'))
         # Conservative byte upper bound rather than assuming one character = one token.
         if context < 512 or len(prompt.encode()) + 256 > int(context * .8):
             raise APIError('Task exceeds the configured context budget.', 409, 'CONTEXT_LIMIT')
@@ -165,11 +182,13 @@ def start(request, agent_id, task_id):
             task.attempts = 1
         execution = WorkerTaskResult.objects.create(task=task, agent=agent, attempt=task.attempts,
             model_name=agent.ai_model.ollama_name, prompt=prompt, context_window=context,
-            options={'temperature': 0, 'seed': 42, 'num_ctx': context,
+            options={'temperature': 0, 'seed': retry_seed(task), 'num_ctx': context,
                      'num_predict': min(task.max_tokens or 1024, context // 5)},
             deadline=timezone.now() + timedelta(seconds=settings.FR16_TASK_TIMEOUT))
         task.status = 'IN_PROGRESS'
         task.save(update_fields=['status', 'attempts'])
+        if is_resolver:
+            conflicts.filter(status='OPEN').update(status='RESOLVING', updated_at=timezone.now())
         agent.status, agent.current_task = 'BUSY', task
         agent.save(update_fields=['status', 'current_task'])
         return job_json(execution)
@@ -206,17 +225,35 @@ def validate(data):
         raise APIError('Invalid execution lease.')
 
 
+def approved_output(task, report, source):
+    """Require passing evidence for this exact output and attempt before saving an artifact."""
+    if not isinstance(report, dict) or not source or report.get('source') != source:
+        return False
+    cases = report.get('cases')
+    return (report.get('attempt') == task.attempts and report.get('status') == 'passed'
+            and report.get('exitCode') == 0 and isinstance(cases, list)
+            and isinstance(task.test_cases, list) and len(cases) == len(task.test_cases) > 0
+            and all(isinstance(r, dict) and r.get('status') == 'passed' for r in cases)
+            and valid_review(report.get('review'), ('approved',)))
+
+
 @csrf_exempt
 @for_worker(strict=True)
 @endpoint('POST')
 def result(request, agent_id, task_id):
     fields = {'attempt', 'lease', 'status', 'output', 'error', 'duration_s', 'generation_duration_s',
-              'prompt_tokens', 'output_tokens', 'model_metadata'}
-    data = payload(request, fields, max_bytes=700000)
+              'prompt_tokens', 'output_tokens', 'model_metadata', 'testReport'}
+    data = payload(request, fields, max_bytes=1048576)
     validate(data)
     with transaction.atomic():
         agent = Agent.objects.select_for_update().exclude(role='MASTER').get(pk=agent_id)
         task = Task.objects.select_for_update().get(pk=task_id)
+        # FR-23: a failed attempt may already be re-queued (task no longer assigned to this worker),
+        # so a repeated delivery of the same final result is answered before the assignment check.
+        final = (WorkerTaskResult.objects.filter(task=task, agent=agent, attempt=data['attempt'])
+                 .exclude(status='RUNNING').first())
+        if final and str(final.lease) == data['lease'] and final.result == data:
+            return {'status': final.status, 'id': final.pk}
         if task.assigned_agent_id != agent.pk or task.attempts != data['attempt']:
             raise APIError('Task assignment or attempt changed.', 409, 'STALE_ASSIGNMENT')
         execution = WorkerTaskResult.objects.select_for_update().get(task=task, agent=agent, attempt=data['attempt'])
@@ -239,13 +276,28 @@ def result(request, agent_id, task_id):
         parsed = None
         if execution.status == 'COMPLETED' and needs_files(task):
             parsed, problem = check_answer(task, data['output'])
+            if parsed and TaskOutputConflict.objects.filter(resolver_task=task).exists():
+                problem = check_resolver_answer(task, parsed)
             if problem:  # FR-18: an unusable answer is a failed attempt, with the reason kept
                 execution.status, execution.error = 'FAILED', problem
+                parsed = None
+        if task.test_cases is not None:
+            report = data.get('testReport')
+            files = parsed['files'] if parsed else []
+            source = (files[0]['content'] if len(files) == 1 and files[0]['path'].endswith('.py')
+                      else '' if needs_files(task) else data['output'])
+            task.test_result = report
+            if not approved_output(task, report, source):
+                execution.status = 'FAILED'
+                execution.error = execution.error or 'Automated testing and review did not approve this output.'
+                parsed = None
         execution.save(update_fields=['result', 'output', 'error', 'status', 'completed_at'])
         task.status = execution.status
-        task.save(update_fields=['status'])
+        task.save(update_fields=['status', 'test_result'] if task.test_cases is not None else ['status'])
         if parsed:
             save_artifact(task, agent, execution.attempt, parsed)
+        elif execution.status == 'FAILED':
+            after_failure(task, execution.attempt)  # FR-23: back in the queue, or final
         Metric.objects.create(task=task, agent=agent, model=execution.model_name,
             success=execution.status == 'COMPLETED', duration_s=data['duration_s'],
             prompt_tokens=data['prompt_tokens'], output_tokens=data['output_tokens'], retries=max(0, task.attempts - 1))

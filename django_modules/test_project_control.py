@@ -127,6 +127,18 @@ class ProjectControlTests(TestCase):
         busy.refresh_from_db()
         self.assertEqual(busy.status, 'COMPLETED')
 
+    def test_a_task_failing_after_a_graceful_cancel_is_not_retried(self):
+        busy, job = self.running('busy', self.agent)
+        self.act('cancel', 'graceful')
+        body = {'attempt': job['attempt'], 'lease': job['lease'], 'status': 'FAILED', 'output': '',
+                'error': 'model crashed', 'duration_s': 1, 'prompt_tokens': 0, 'output_tokens': 0,
+                'model_metadata': {}}
+        response = self.worker.post(f'/api/agents/{self.agent.pk}/tasks/{busy.pk}/result/', json.dumps(body),
+                                    content_type='application/json')
+        self.assertEqual(response.status_code, 200, response.content)
+        busy.refresh_from_db()
+        self.assertEqual(busy.status, 'FAILED')  # FR-23 would re-queue it, but the project is cancelled
+
     def test_hard_cancel_stops_running_tasks_and_rejects_late_results(self):
         busy, job = self.running('busy', self.agent)
         self.act('cancel', 'hard')
