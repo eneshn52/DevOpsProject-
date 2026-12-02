@@ -2,6 +2,11 @@
 import json
 import urllib.request
 
+if __package__:
+    from .measurement import begin_call, record_usage
+else:
+    from measurement import begin_call, record_usage
+
 FIELDS = ('comments', 'issues', 'improvements', 'rejectionReasons')
 SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['status', *FIELDS],
           'properties': {'status': {'type': 'string', 'enum': ['approved', 'rejected']},
@@ -30,7 +35,7 @@ def valid(review, statuses):
     return bool(review['comments']) and (bool(review['rejectionReasons']) == (review['status'] != 'approved'))
 
 
-def review_code(config, model, task, report):
+def review_code(config, model, task, report, calls=None):
     model = config.get('review_model') or model
     try:
         if not report['source']:
@@ -42,8 +47,10 @@ def review_code(config, model, task, report):
             headers['Authorization'] = 'Bearer ' + config['ollama_key']
         req = urllib.request.Request(config['ollama_url'].rstrip('/') + '/api/generate',
                                      json.dumps(body).encode(), headers)
+        call = begin_call(calls, 'review')
         with urllib.request.urlopen(req, timeout=120) as response:
             envelope = json.loads(response.read(131073))
+        record_usage(call, envelope)
         review = json.loads(envelope['response'])
         if not valid(review, ('approved', 'rejected')) or set(review) != set(SCHEMA['required']):
             raise ValueError('Invalid reviewer verdict or comments.')
