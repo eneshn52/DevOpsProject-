@@ -421,14 +421,18 @@
   $("refreshDashboardBtn").onclick = /* Reload the comparison with the latest results. */ () => loadDashboard();
 
   const plans = { projectId: null, items: [], selectedId: null, selected: null, nextOffset: null,
-    sequence: 0, pollTimer: null, submission: null, sending: false, view: "tasks", runSequence: 0 };
+    sequence: 0, pollTimer: null, submission: null, sending: false, view: "tasks", runSequence: 0, runStatus: null };
   const RUN_LABELS = { PLANNING: "Planning", IN_PROGRESS: "Running", PAUSED: "Paused", COMPLETED: "Completed", FAILED: "Failed", CANCELLED: "Cancelled" };
 
   /** FR-30: load the project's run state (status, task counts, audit log) into the plans dialog. */
   async function loadProjectRun() {
     const projectId = plans.projectId, sequence = ++plans.runSequence;
     const run = await apiRequest(`/api/projects/${projectId}/run/`);
-    if (sequence === plans.runSequence && plans.projectId === projectId) renderProjectRun(run);
+    if (sequence !== plans.runSequence || plans.projectId !== projectId) return;
+    const changed = plans.runStatus !== run.status;
+    renderProjectRun(run);
+    // The Docs tab may have been drawn before the status arrived; redraw it so its button matches.
+    if (changed && plans.selected && plans.view === "docs") renderPlan(plans.selected);
   }
 
   /** Send pause, resume or cancel and show the new state. */
@@ -456,6 +460,7 @@
 
   /** Render the run controls: status, task counts, pause/resume/cancel and the history. */
   function renderProjectRun(run) {
+    plans.runStatus = run.status;  // FR-29: the Docs tab hides "Write docs" while the project is stopped
     const section = $("projectRun"); section.replaceChildren(); section.hidden = false;
     const head = node("div", "project-run-head");
     head.append(node("h4", "", "Project run"), node("span", `run-status run-${run.status.toLowerCase().replace("_", "-")}`, RUN_LABELS[run.status] || run.status));
@@ -509,7 +514,10 @@
     container.replaceChildren();
     const runs = data.runs.filter(/* This plan's runs plus the project's partial-build docs. */ (run) => run.planId === plan.id || run.kind === "PARTIAL");
     const actions = node("div", "plan-actions");
-    if (plan.integration?.status === "COMPLETED") {
+    // A paused or cancelled project cannot start docs (the server answers 409 PROJECT_STOPPED).
+    if (plan.integration?.status === "COMPLETED" && plans.runStatus === "PAUSED") {
+      actions.append(node("small", "", "Resume the project to write docs."));
+    } else if (plan.integration?.status === "COMPLETED" && plans.runStatus !== "CANCELLED") {
       const again = node("button", "button button-secondary", runs.length ? "Write docs again" : "Write docs");
       again.type = "button";
       again.onclick = async /* Ask the agents for a new docs run from the latest integration. */ () => {
@@ -729,7 +737,7 @@
     if (!workspaceReady) { toast("Wait for the workspace to connect."); return; }
     if (!state.projectId) { $("newProjectBtn").click(); return; }
     if (plans.projectId !== state.projectId) {
-      plans.projectId = state.projectId; plans.items = []; plans.selectedId = null; plans.selected = null;
+      plans.projectId = state.projectId; plans.items = []; plans.selectedId = null; plans.selected = null; plans.runStatus = null;
       $("planRequest").value = $("input").value.slice(0, 8000);
       $("planPicker").replaceChildren(new Option("Loading saved plans...", ""));
       renderPlan(null);
