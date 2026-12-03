@@ -54,7 +54,10 @@ class Cancel:
                 sock.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
-            sock.close()
+            try:
+                socket.close(sock.detach())
+            except OSError:
+                pass
 
     def cancel(self):
         with self.lock:
