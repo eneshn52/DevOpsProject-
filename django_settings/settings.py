@@ -173,3 +173,7 @@ GENERATED_REPO_DIR = os.getenv('GENERATED_REPO_DIR', str(BASE_DIR.parent / 'gene
 # FR-28: if that repository is also pushed to a Git host, its web address (for example
 # https://github.com/team/generated-projects). The page then links each project to its branch.
 GENERATED_REPO_URL = os.getenv('GENERATED_REPO_URL', '')
+
+# FR-29: the agents write the docs after each completed integration
+DOCS_AUTO_GENERATE = os.getenv('DOCS_AUTO_GENERATE', 'True').lower() in ('true', '1', 'yes')
+DOCS_CONTEXT_BYTES = int(os.getenv('DOCS_CONTEXT_BYTES', '2400'))

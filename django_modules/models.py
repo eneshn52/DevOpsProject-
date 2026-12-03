@@ -115,9 +115,12 @@ class Project(models.Model):
     STATUS_CHOICES = [
         ('PLANNING', 'Planning'),
         ('IN_PROGRESS', 'In Progress'),
+        ('PAUSED', 'Paused'),        # FR-30: running tasks finish, nothing new starts
         ('COMPLETED', 'Completed'),
         ('FAILED', 'Failed'),
+        ('CANCELLED', 'Cancelled'),  # FR-30: final; see ProjectControlEvent for who and how
     ]
+    STOPPED_STATUSES = ('PAUSED', 'CANCELLED')
 
     name = models.CharField(max_length=200)
     requirements_text = models.TextField(blank=True)
@@ -243,10 +246,13 @@ class Task(models.Model):
         ('IN_PROGRESS', 'In Progress'),
         ('COMPLETED', 'Completed'),
         ('FAILED', 'Failed'),
+        ('CANCELLED', 'Cancelled'),  # FR-30: the user cancelled the project before this task finished
     ]
 
     project = models.ForeignKey(Project, on_delete=models.CASCADE, null=True, blank=True, related_name='tasks', db_column='project_id')
     plan = models.ForeignKey(TaskPlan, on_delete=models.CASCADE, null=True, blank=True, related_name='tasks')
+    docs_run = models.ForeignKey('DocsRun', on_delete=models.CASCADE, null=True, blank=True, related_name='tasks',
+                                 help_text="FR-29: set on documentation tasks the master created itself")
     plan_key = models.CharField(max_length=64, blank=True)
     required_capabilities = models.JSONField(default=list, blank=True)
     capability_weights = models.JSONField(default=dict, blank=True, editable=False)
@@ -511,3 +517,48 @@ class AgentProfile(models.Model):
 
     def __str__(self):
         return f"Profile of {self.agent.name}: {self.tasks_completed} done, {self.tasks_failed} failed"
+
+
+class ProjectControlEvent(models.Model):
+    """FR-30: audit record of one pause, resume or cancel of a project."""
+    ACTION_CHOICES = [('PAUSE', 'Pause'), ('RESUME', 'Resume'), ('CANCEL', 'Cancel')]
+    MODE_CHOICES = [('GRACEFUL', 'Graceful'), ('HARD', 'Hard')]
+
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name='control_events')
+    action = models.CharField(max_length=10, choices=ACTION_CHOICES)
+    mode = models.CharField(max_length=10, choices=MODE_CHOICES, default='GRACEFUL')
+    actor = models.CharField(max_length=150, help_text="Workspace user, or 'local' for loopback access")
+    reason = models.CharField(max_length=500, blank=True)
+    previous_status = models.CharField(max_length=50)
+    tasks_stopped = models.PositiveIntegerField(default=0, help_text="Tasks cancelled, or returned to the queue by a pause")
+    tasks_running = models.PositiveIntegerField(default=0, help_text="Tasks left to finish (graceful)")
+    details = models.JSONField(default=dict, blank=True, help_text="Task ids touched, git tag or tag error")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+
+    def __str__(self):
+        return f'{self.project} — {self.action} {self.mode} by {self.actor}'
+
+
+class DocsRun(models.Model):
+    """FR-29: one set of documentation tasks the agents write for a project.
+
+    FULL runs follow a completed integration: one task per module, an API reference when the
+    generated app has routes, and a project guide that depends on all of them.
+    PARTIAL runs follow a cancellation and describe what was built before it.
+    """
+    KIND_CHOICES = [('FULL', 'Full'), ('PARTIAL', 'Partial')]
+
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name='docs_runs')
+    plan = models.ForeignKey(TaskPlan, on_delete=models.SET_NULL, null=True, blank=True, related_name='docs_runs')
+    integration = models.ForeignKey('ProjectIntegration', on_delete=models.SET_NULL, null=True, blank=True, related_name='docs_runs')
+    kind = models.CharField(max_length=10, choices=KIND_CHOICES, default='FULL')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+
+    def __str__(self):
+        return f'Docs #{self.pk} — {self.project} ({self.kind})'

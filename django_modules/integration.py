@@ -337,6 +337,8 @@ def integrate_plan(plan_id):
         integration = ProjectIntegration.objects.create(plan=plan, project=plan.project, fingerprint=key, **fields)
     if integration.status == 'RUNNING':
         commit(integration, write)
+    from .docs_generation import docs_after_integration  # FR-29: the agents document the result
+    docs_after_integration(integration)
     return integration, True
 
 

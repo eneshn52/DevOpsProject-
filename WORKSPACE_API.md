@@ -151,6 +151,34 @@ Start commands are detected from `backend/manage.py`, `backend/app.py`/`main.py`
 
 Each run is stored as a `ProjectIntegration` (status `RUNNING`, `COMPLETED`, or `FAILED`, with `files`, `run`, `conflicts`, `problems`, `warnings`, `branch`, `commit`, `error`). A run with the same inputs is returned instead of repeated, except after a Git failure, after committing is switched on, or when a `RUNNING` record is more than 10 minutes old. A newer task attempt changes the inputs and is integrated again. Files written to the branch by other plans are left in place. Apply migration 0011 with `python manage.py migrate`; tests: `django_modules/test_integration.py`.
 
+## Project run control (FR-30)
+
+`GET /api/projects/{id}/run/` returns the project `status`, task counts by status, `canPause`/`canResume`/`canCancel`, and the 20 newest audit `events`.
+`POST /api/projects/{id}/run/` with `{"action": "pause" | "resume" | "cancel", "mode": "graceful" | "hard", "reason": "..."}` (mode and reason optional; `hard` applies to cancel only) returns the same plus the new `event` (201).
+
+| Action | Effect |
+| --- | --- |
+| Pause | Status `PAUSED`. Tasks a worker claimed but did not start go back to `PENDING` (their attempt is not counted). Running tasks finish and their results are kept. Nothing new is handed out or started (`start` answers 409 `PROJECT_STOPPED`). |
+| Resume | Status `IN_PROGRESS`; queued tasks are claimable again. Only from `PAUSED`. |
+| Cancel, graceful | Status `CANCELLED` (final). `PENDING`/`ASSIGNED` tasks become `CANCELLED`; running tasks finish and their results are kept. |
+| Cancel, hard | As graceful, and running tasks are cancelled too: their lease is closed, the agent is freed, the next heartbeat answers `cancelTaskId` so the worker closes its Ollama connection, and a late result gets 409 `TASK_CANCELLED`. No failure metric is recorded, so the agent's FR-10 profile is not affected. |
+
+Each action is stored as a `ProjectControlEvent` (actor, mode, reason, previous status, tasks stopped, tasks left running). A cancel also tags the project branch in the generated-projects repo as `cancelled/<id>-<name>-<UTC time>` (or records why it could not: no branch yet), starts a partial-docs task (FR-29), and blocks new plans (409 `PROJECT_CANCELLED`). Errors: 409 `PROJECT_PAUSED`, `PROJECT_NOT_PAUSED`, `PROJECT_CANCELLED`. Migration 0016; tests: `django_modules/test_project_control.py`.
+
+## Agent-written documentation (FR-29)
+
+When an integration completes, the master queues `DOCUMENTATION` tasks for the workers (switch off with `DOCS_AUTO_GENERATE=False`):
+
+| Page | Context the task carries |
+| --- | --- |
+| `docs/module-<folder>.md` | One per top-level folder (at most 5): its files and their main definitions (Python/JS signatures, HTML titles, SQL tables, npm scripts). |
+| `docs/api-reference.md` | Only when routes are found (Flask/FastAPI decorators, Django `path()`, Express `app.get(...)`): method, path, handler, file:line. |
+| `docs/README.md` | The project guide: summary, install/start/test commands, all file paths and the other page names. Depends on every page above. |
+
+Context is cut to `DOCS_CONTEXT_BYTES` (default 2400) so a 4k-context model can take the task (NFR-03). Answers follow the FR-18 path: committed to the project branch, so they are in the download. Docs tasks have no plan; they belong to a `DocsRun` (kind `FULL` or `PARTIAL`). After a cancel, a `PARTIAL` run writes `docs/partial-build.md`; it waits until no task is still running and builds its task list when a worker starts it.
+
+`GET /api/projects/{id}/docs/` returns the 10 newest runs (tasks, status, agent, written pages) and `stats`: every model's docs attempts, success rate, average time and output tokens. `POST /api/projects/{id}/plans/{planId}/docs/` writes them again from the latest completed integration (409 `NO_INTEGRATION`, `DOCS_RUNNING`, `PROJECT_STOPPED`). The plans dialog shows both features: project run controls with history, and a Docs tab per plan. Tests: `django_modules/test_docs_generation.py`.
+
 ## Browser migration
 
 **Import browser data** appears when legacy `multiagent_state_v1` records exist. The import is atomic, preserves an existing master, remaps endpoint references, and enforces the five-specialist limit. Repeating its ID and content reuses the result; changed content returns 409. Old browser data is removed only after success; edits made during import are retained.

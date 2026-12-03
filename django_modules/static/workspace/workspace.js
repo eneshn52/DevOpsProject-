@@ -421,7 +421,146 @@
   $("refreshDashboardBtn").onclick = /* Reload the comparison with the latest results. */ () => loadDashboard();
 
   const plans = { projectId: null, items: [], selectedId: null, selected: null, nextOffset: null,
-    sequence: 0, pollTimer: null, submission: null, sending: false };
+    sequence: 0, pollTimer: null, submission: null, sending: false, view: "tasks", runSequence: 0, runStatus: null };
+  const RUN_LABELS = { PLANNING: "Planning", IN_PROGRESS: "Running", PAUSED: "Paused", COMPLETED: "Completed", FAILED: "Failed", CANCELLED: "Cancelled" };
+
+  /** FR-30: load the project's run state (status, task counts, audit log) into the plans dialog. */
+  async function loadProjectRun() {
+    const projectId = plans.projectId, sequence = ++plans.runSequence;
+    const run = await apiRequest(`/api/projects/${projectId}/run/`);
+    if (sequence !== plans.runSequence || plans.projectId !== projectId) return;
+    const changed = plans.runStatus !== run.status;
+    renderProjectRun(run);
+    // The Docs tab may have been drawn before the status arrived; redraw it so its button matches.
+    if (changed && plans.selected && plans.view === "docs") renderPlan(plans.selected);
+  }
+
+  /** Send pause, resume or cancel and show the new state. */
+  async function controlProject(body, button) {
+    const projectId = plans.projectId; button.disabled = true;
+    try {
+      const run = await apiRequest(`/api/projects/${projectId}/run/`, { method: "POST", body });
+      if (plans.projectId === projectId) renderProjectRun(run);
+      const project = state.projects.find(/* Keep the sidebar's project status current. */ (item) => item.id === projectId);
+      if (project) project.status = run.status;
+      toast(body.action === "pause" ? "Project paused. Running tasks will finish." : body.action === "resume" ? "Project resumed." :
+        `Project cancelled (${run.event.tasksStopped} tasks stopped${run.event.tasksRunning ? `, ${run.event.tasksRunning} finishing` : ""}).`);
+      if (plans.selected && plans.view === "docs") renderPlan(plans.selected);
+    } catch (error) { showPlanError(error); button.disabled = false; }
+  }
+
+  /** One line of the audit log. */
+  function eventText(event) {
+    const when = new Date(event.createdAt).toLocaleString();
+    const what = event.action === "CANCEL" ? `Cancelled (${event.mode.toLowerCase()})` : event.action === "PAUSE" ? "Paused" : "Resumed";
+    const counts = event.action === "RESUME" ? "" : ` · ${event.tasksStopped} stopped${event.tasksRunning ? `, ${event.tasksRunning} left to finish` : ""}`;
+    const tag = event.tag ? ` · tagged ${event.tag}` : "";
+    return `${when} · ${what} by ${event.actor}${counts}${tag}${event.reason ? ` · "${event.reason}"` : ""}`;
+  }
+
+  /** Render the run controls: status, task counts, pause/resume/cancel and the history. */
+  function renderProjectRun(run) {
+    plans.runStatus = run.status;  // FR-29: the Docs tab hides "Write docs" while the project is stopped
+    const section = $("projectRun"); section.replaceChildren(); section.hidden = false;
+    const head = node("div", "project-run-head");
+    head.append(node("h4", "", "Project run"), node("span", `run-status run-${run.status.toLowerCase().replace("_", "-")}`, RUN_LABELS[run.status] || run.status));
+    section.append(head);
+    const counts = Object.entries(run.tasks).filter(/* Only statuses that have tasks. */ ([, count]) => count)
+      .map(/* "3 completed" */ ([status, count]) => `${count} ${status.toLowerCase().replace("_", " ")}`).join(" · ");
+    section.append(node("small", "", counts || "No tasks yet."));
+    const actions = node("div", "project-run-actions");
+    if (run.canPause) {
+      const pause = node("button", "button button-secondary", "Pause");
+      pause.type = "button"; pause.title = "Running tasks finish; nothing new starts.";
+      pause.onclick = /* Pause the project. */ () => controlProject({ action: "pause" }, pause);
+      actions.append(pause);
+    }
+    if (run.canResume) {
+      const resume = node("button", "button button-primary", "Resume");
+      resume.type = "button";
+      resume.onclick = /* Resume the project. */ () => controlProject({ action: "resume" }, resume);
+      actions.append(resume);
+    }
+    if (run.canCancel) {
+      const mode = node("select", "run-mode");
+      mode.setAttribute("aria-label", "Cancel mode");
+      mode.append(new Option("Graceful: let running tasks finish", "graceful"), new Option("Hard: stop running tasks now", "hard"));
+      const cancel = node("button", "button button-secondary button-danger", "Cancel project");
+      cancel.type = "button";
+      cancel.onclick = /* Confirm, then cancel the project. Cancelling cannot be undone. */ () => {
+        const hard = mode.value === "hard";
+        const reason = window.prompt(`${hard ? "Hard cancel: running tasks are stopped and their results discarded." : "Graceful cancel: running tasks finish, everything else is cancelled."}\nThis cannot be undone. Reason (optional):`, "");
+        if (reason === null) return;
+        controlProject({ action: "cancel", mode: mode.value, reason: reason.slice(0, 500) }, cancel);
+      };
+      actions.append(mode, cancel);
+    }
+    if (actions.childElementCount) section.append(actions);
+    if (run.events.length) {
+      const log = node("ul", "project-run-log");
+      for (const event of run.events.slice(0, 5)) log.append(node("li", event.tagError && event.action === "CANCEL" ? "run-log-warning" : "", eventText(event)));
+      section.append(node("h4", "", "History"), log);
+    }
+  }
+
+  /** FR-29: the documentation the agents wrote for this plan, with a model comparison. */
+  async function renderDocs(plan, container) {
+    const projectId = plans.projectId;
+    container.replaceChildren(node("p", "record-empty", "Loading documentation..."));
+    let data;
+    try { data = await apiRequest(`/api/projects/${projectId}/docs/`); }
+    catch (error) { container.replaceChildren(node("p", "plan-error", error.message)); return; }
+    if (plans.selectedId !== plan.id || plans.view !== "docs") return;
+    container.replaceChildren();
+    const runs = data.runs.filter(/* This plan's runs plus the project's partial-build docs. */ (run) => run.planId === plan.id || run.kind === "PARTIAL");
+    const actions = node("div", "plan-actions");
+    // A paused or cancelled project cannot start docs (the server answers 409 PROJECT_STOPPED).
+    if (plan.integration?.status === "COMPLETED" && plans.runStatus === "PAUSED") {
+      actions.append(node("small", "", "Resume the project to write docs."));
+    } else if (plan.integration?.status === "COMPLETED" && plans.runStatus !== "CANCELLED") {
+      const again = node("button", "button button-secondary", runs.length ? "Write docs again" : "Write docs");
+      again.type = "button";
+      again.onclick = async /* Ask the agents for a new docs run from the latest integration. */ () => {
+        again.disabled = true;
+        try { await apiRequest(`/api/projects/${projectId}/plans/${plan.id}/docs/`, { method: "POST", body: {} }); toast("Docs tasks queued for the agents."); renderDocs(plan, container); }
+        catch (error) { showPlanError(error); again.disabled = false; }
+      };
+      actions.append(again);
+    }
+    const refresh = node("button", "button button-secondary", "Refresh");
+    refresh.type = "button"; refresh.onclick = /* Reload the docs runs. */ () => renderDocs(plan, container);
+    actions.append(refresh);
+    container.append(actions);
+    if (!runs.length) container.append(node("p", "record-empty", plan.integration?.status === "COMPLETED" ? "No docs yet." : "The agents write the docs after the plan is integrated."));
+    for (const run of runs) {
+      const block = node("div", "docs-run");
+      const done = run.tasks.filter(/* Pages written. */ (task) => task.status === "COMPLETED").length;
+      block.append(node("h4", "", `${run.kind === "PARTIAL" ? "Partial build (after cancel)" : "Documentation"} · ${run.status.toLowerCase()} · ${done}/${run.tasks.length} pages`),
+        node("small", "", new Date(run.createdAt).toLocaleString()));
+      for (const task of run.tasks) {
+        const details = node("details", "plan-task docs-page");
+        const heading = node("summary", "", task.path);
+        heading.append(node("small", "", `${task.status}${task.agentName ? ` · ${task.agentName}` : ""}${task.attempts > 1 ? ` · ${task.attempts} attempts` : ""}`));
+        details.append(heading);
+        if (!task.files.length) details.append(node("p", "", task.status === "COMPLETED" ? "No file was returned." : "Not written yet."));
+        for (const file of task.files) { if (file.path !== task.path) details.append(node("h4", "", file.path)); details.append(node("pre", "docs-content", file.content)); }
+        block.append(details);
+      }
+      container.append(block);
+    }
+    if (data.stats.length) {
+      const table = node("table", "docs-stats"), head = node("tr");
+      for (const label of ["Model", "Docs attempts", "Success", "Avg time", "Output tokens"]) head.append(node("th", "", label));
+      table.append(head);
+      for (const row of data.stats) {
+        const line = node("tr");
+        for (const value of [row.model, String(row.attempts), row.successRate === null ? "-" : `${Math.round(row.successRate * 100)}%`,
+          row.avgDurationS === null ? "-" : `${row.avgDurationS}s`, String(row.outputTokens)]) line.append(node("td", "", value));
+        table.append(line);
+      }
+      container.append(node("h4", "", "Models on documentation (all projects)"), table);
+    }
+  }
 
   /** Update planning controls to reflect generation and saved master configuration. */
   function syncPlanControls() {
@@ -536,6 +675,24 @@
       summary.append(node("small", "", `${plan.modelName} · ${plan.status === "READY" ? `${plan.taskCount} saved tasks · ${completed ? `${completed} completed` : "Execution not started"}` : plan.status === "GENERATING" ? "Generating" : "Generation failed"}`));
       $("planResult").append(summary);
       if (plan.error) showPlanError(new Error(plan.error));
+      if (plan.status === "READY") {
+        const tabs = node("div", "plan-tabs");
+        tabs.setAttribute("role", "tablist");
+        for (const [view, label] of [["tasks", "Tasks"], ["docs", "Docs"]]) {
+          const tab = node("button", `plan-tab${plans.view === view ? " active" : ""}`, label);
+          tab.type = "button"; tab.setAttribute("role", "tab"); tab.setAttribute("aria-selected", String(plans.view === view));
+          tab.onclick = /* Switch between the task list and the agent-written docs. */ () => { plans.view = view; renderPlan(plan); };
+          tabs.append(tab);
+        }
+        $("planResult").append(tabs);
+      }
+      if (plan.status === "READY" && plans.view === "docs") {
+        const docs = node("div", "plan-docs");
+        $("planResult").append(docs);
+        renderDocs(plan, docs);
+        syncPlanControls();
+        return;
+      }
       if (plan.status === "READY") $("planResult").append(renderIntegration(plan, completed), renderRepository(plans.projectId));
       for (const task of plan.tasks || []) {
         const details = node("details", "plan-task"), heading = node("summary", "", `${task.key} — ${task.title}`);
@@ -580,7 +737,7 @@
     if (!workspaceReady) { toast("Wait for the workspace to connect."); return; }
     if (!state.projectId) { $("newProjectBtn").click(); return; }
     if (plans.projectId !== state.projectId) {
-      plans.projectId = state.projectId; plans.items = []; plans.selectedId = null; plans.selected = null;
+      plans.projectId = state.projectId; plans.items = []; plans.selectedId = null; plans.selected = null; plans.runStatus = null;
       $("planRequest").value = $("input").value.slice(0, 8000);
       $("planPicker").replaceChildren(new Option("Loading saved plans...", ""));
       renderPlan(null);
@@ -588,6 +745,7 @@
     const project = state.projects.find(/* Find the name of the project whose plan history is opening. */ (item) => item.id === plans.projectId);
     $("planProjectName").textContent = project?.name || "Current project";
     openDialog("plansDialog"); syncPlanControls();
+    loadProjectRun().catch(showPlanError);
     try { await loadPlanHistory(); } catch (error) { showPlanError(error); }
   };
   $("planPicker").onchange = async /* Load the selected saved plan and its dependency details. */ () => {
@@ -599,7 +757,7 @@
       if (sequence === plans.sequence && $("plansDialog").open) renderPlan(plan);
     } catch (error) { if (sequence === plans.sequence) showPlanError(error); }
   };
-  $("refreshPlansBtn").onclick = /* Refresh persisted plan history and recover interrupted requests. */ () => loadPlanHistory().catch(showPlanError);
+  $("refreshPlansBtn").onclick = /* Refresh persisted plan history and recover interrupted requests. */ () => { loadProjectRun().catch(showPlanError); loadPlanHistory().catch(showPlanError); };
   $("morePlansBtn").onclick = /* Append an older page of saved plans. */ () => loadPlanHistory(true).catch(showPlanError);
   $("plansDialog").addEventListener("close", /* Stop browser polling while server generation continues independently. */ () => { ++plans.sequence; clearTimeout(plans.pollTimer); });
   $("planForm").onsubmit = async /* Generate a validated plan, preserving the request ID across uncertain network retries. */ (event) => {

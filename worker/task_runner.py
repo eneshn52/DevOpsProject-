@@ -5,6 +5,8 @@ adapter. Does not execute generated code, run benchmarks or perform Git actions.
 """
 import argparse
 import hashlib
+import http.client
+import socket
 import hmac
 import json
 import logging
@@ -29,7 +31,66 @@ except ImportError:
 logger = logging.getLogger('worker.execute')
 
 
-def generate(job, config):
+class Cancel:
+    """FR-30: lets the main loop stop a running model call when the master cancels the task.
+
+    The generate thread registers the HTTP connection it opens to Ollama; cancel() shuts that
+    socket, so the blocked read fails at once and Ollama stops generating for a closed client.
+    """
+
+    def __init__(self):
+        self.event, self.connection, self.lock = threading.Event(), None, threading.Lock()
+
+    def attach(self, connection):
+        with self.lock:
+            self.connection = connection
+            if self.event.is_set():
+                self.close()
+
+    def close(self):
+        sock = getattr(self.connection, 'sock', None)
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                socket.close(sock.detach())
+            except OSError:
+                pass
+
+    def cancel(self):
+        with self.lock:
+            self.event.set()
+            self.close()
+
+    def is_set(self):
+        return self.event.is_set()
+
+    def opener(self):
+        """A urllib opener whose connections are registered with this token."""
+        token = self
+
+        class Handler(urllib.request.HTTPHandler):
+            def http_open(self, req):
+                def connect(host, **kwargs):
+                    connection = http.client.HTTPConnection(host, **kwargs)
+                    token.attach(connection)
+                    return connection
+                return self.do_open(connect, req)
+
+        class SecureHandler(urllib.request.HTTPSHandler):
+            def https_open(self, req):
+                def connect(host, **kwargs):
+                    connection = http.client.HTTPSConnection(host, **kwargs)
+                    token.attach(connection)
+                    return connection
+                return self.do_open(connect, req, context=self._context)
+
+        return urllib.request.build_opener(Handler, SecureHandler)
+
+
+def generate(job, config, cancel=None):
     started = time.monotonic()
     calls = []
     result = {'attempt': job['attempt'], 'lease': job['lease'], 'status': 'FAILED',
@@ -60,8 +121,11 @@ def generate(job, config):
             raise TimeoutError('Task timeout during model metadata lookup.')
         request = urllib.request.Request(config['ollama_url'].rstrip('/') + '/api/generate',
                                          data=json.dumps(body).encode(), headers=headers, method='POST')
+        if cancel is not None and cancel.is_set():
+            raise ConnectionAbortedError('Cancelled by the master before the model call.')
+        open_url = cancel.opener().open if cancel is not None else urllib.request.urlopen
         call = begin_call(calls, 'generation')
-        with urllib.request.urlopen(request, timeout=remaining) as response:
+        with open_url(request, timeout=remaining) as response:
             raw = response.read(2000001)
         if len(raw) > 2000000:
             raise ValueError('Model response exceeds 2 MB.')
@@ -100,9 +164,12 @@ def generate(job, config):
             result['testReport'] = report
             if report['status'] != 'passed' or report['review']['status'] != 'approved':
                 result.update(status='FAILED', error='Automated tests or review did not approve the output.')
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, ImportError) as error:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, ImportError,
+            http.client.HTTPException) as error:
         result['status'] = 'FAILED'
         result['error'] = f'{type(error).__name__}: {error}'[:1000]
+        if cancel is not None and cancel.is_set():
+            result['error'] = 'Cancelled by the master (FR-30).'
     result['duration_s'] = time.monotonic() - started
     if result['duration_s'] > job['timeout_s']:
         result.update(status='FAILED', output='', error='Task execution timeout exceeded.')
@@ -140,21 +207,31 @@ def run(config, outbox, once=False, sign_off=False):
     agent = workspace.request('GET', f'/api/agents/{config["agent_id"]}/execution-profile/')['data']
     agent_id = agent['id']
     logger.info('FR-16 worker %s -> %s', agent_id, config['server_url'])
-    completed = queue.Queue(maxsize=1)
-    active = None
+    completed = queue.Queue()  # (lease, result); results of cancelled jobs are dropped
+    active = cancel = None
     try:
         while True:
             try:
-                if active and not completed.empty():
-                    save_pending(outbox, active['task_id'], completed.get())
-                    active = None
+                while not completed.empty():
+                    lease, outcome = completed.get()
+                    if active and lease == active['lease']:
+                        save_pending(outbox, active['task_id'], outcome)
+                        active = cancel = None
+                    else:
+                        logger.info('Dropped the result of a cancelled task.')
                 if outbox.exists():
                     final_status = deliver(workspace, agent_id, outbox)
                     if once:
                         return 0 if final_status == 'COMPLETED' else 1
                 if active:
-                    workspace.request('POST', f'/api/agents/{agent_id}/heartbeat/',
-                        {'alive': True, 'status': 'BUSY', 'currentTaskId': active['task_id']})
+                    beat = workspace.request('POST', f'/api/agents/{agent_id}/heartbeat/',
+                        {'alive': True, 'status': 'BUSY', 'currentTaskId': active['task_id']}).get('data') or {}
+                    if beat.get('cancelTaskId') == active['task_id']:  # FR-30 hard cancel
+                        cancel.cancel()
+                        logger.info('Task %s was cancelled by the master; stopped the model call.', active['task_id'])
+                        active = cancel = None
+                        if once:
+                            return 1
                 else:
                     problem = ollama_problem(config['ollama_url'], agent.get('modelName', ''),
                                              config['ollama_key'], float(config['timeout']))
@@ -168,8 +245,10 @@ def run(config, outbox, once=False, sign_off=False):
                         task = workspace.request('GET', f'/api/agents/{agent_id}/next-task/{query}').get('data')
                         if task:
                             active = workspace.request('POST', f'/api/agents/{agent_id}/tasks/{task["id"]}/start/', {})['data']
-                            job = active
-                            thread = threading.Thread(target=lambda: completed.put(generate(job, config)), daemon=True)
+                            cancel = Cancel()
+                            thread = threading.Thread(
+                                target=lambda job=active, token=cancel: completed.put((job['lease'], generate(job, config, token))),
+                                daemon=True)
                             thread.start()
                             logger.info('Executing task %s with %s', active['task_id'], active['model'])
                         else:
