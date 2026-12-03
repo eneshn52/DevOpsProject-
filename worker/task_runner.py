@@ -18,6 +18,11 @@ import time
 import urllib.error
 import urllib.request
 
+if __package__:
+    from .measurement import begin_call, record_usage, measurement
+else:
+    from measurement import begin_call, record_usage, measurement
+
 try:
     from .worker import Workspace, WorkerError, ollama_problem, http_reason
 except ImportError:
@@ -84,6 +89,7 @@ class Cancel:
 
 def generate(job, config, cancel=None):
     started = time.monotonic()
+    calls = []
     result = {'attempt': job['attempt'], 'lease': job['lease'], 'status': 'FAILED',
               'output': '', 'error': '', 'duration_s': 0, 'generation_duration_s': 0,
               'prompt_tokens': 0, 'output_tokens': 0}
@@ -115,11 +121,13 @@ def generate(job, config, cancel=None):
         if cancel is not None and cancel.is_set():
             raise ConnectionAbortedError('Cancelled by the master before the model call.')
         open_url = cancel.opener().open if cancel is not None else urllib.request.urlopen
+        call = begin_call(calls, 'generation')
         with open_url(request, timeout=remaining) as response:
             raw = response.read(2000001)
         if len(raw) > 2000000:
             raise ValueError('Model response exceeds 2 MB.')
         answer = json.loads(raw)
+        record_usage(call, answer)
         if not isinstance(answer, dict) or answer.get('done') is not True:
             raise ValueError('Incomplete model response.')
         output = answer.get('response')
@@ -149,7 +157,7 @@ def generate(job, config, cancel=None):
             if not isinstance(source, str) or len(source.encode()) > 32768:
                 raise ValueError('Tested source must be text of at most 32 KiB.')
             report = dict(test_code(source, job['testTask']['testCases']), source=source, attempt=job['attempt'])
-            report['review'] = review_code(config, job['model'], job['testTask'], report)
+            report['review'] = review_code(config, job['model'], job['testTask'], report, calls)
             result['testReport'] = report
             if report['status'] != 'passed' or report['review']['status'] != 'approved':
                 result.update(status='FAILED', error='Automated tests or review did not approve the output.')
@@ -162,6 +170,7 @@ def generate(job, config, cancel=None):
     result['duration_s'] = time.monotonic() - started
     if result['duration_s'] > job['timeout_s']:
         result.update(status='FAILED', output='', error='Task execution timeout exceeded.')
+    result['measurement'] = measurement(calls, result['duration_s'])
     return result
 
 

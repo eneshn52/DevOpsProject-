@@ -18,6 +18,7 @@ from .agent_profiles import adjusted_scores
 from .capabilities import get_scores
 from .models import Agent, Metric, Task, TaskDependency, WorkerTaskResult
 from .scheduler import DEFAULT_MAX_TOKENS, pick_task_for
+from .task_metrics import same_json, standalone_attempt, validate_measurement
 from .task_retry import release_abandoned_tasks, retry_exclusions
 from .task_weights import TASK_WEIGHTS
 from .workspace_api import APIError, endpoint
@@ -182,7 +183,19 @@ def test_result(request, agent_id, task_id):
     task = Task.objects.get(pk=task_id, assigned_agent_id=agent_id)
     if request.method == 'GET':
         return task.test_result
-    data = payload(request, {'source', 'status', 'cases', 'detail', 'duration', 'exitCode', 'attempt', 'review'}, max_bytes=1048576)
+    data = payload(request, {'source', 'status', 'cases', 'detail', 'duration', 'exitCode', 'attempt', 'review', 'measurement'}, max_bytes=1048576)
+    attempt = standalone_attempt(data.get('attempt'))
+    if attempt is None:
+        raise APIError('Invalid attempt.')
+    stored = dict(data, executing_agent_id=task.assigned_agent_id)
+    def matches_report():
+        # Reports accepted before FR-26 have no server-bound agent field.
+        expected = stored if isinstance(task.test_result, dict) and 'executing_agent_id' in task.test_result else data
+        return same_json(task.test_result, expected)
+
+    if task.status in ('COMPLETED', 'FAILED') and task.attempts == attempt and matches_report():
+        return data
+    validate_measurement(data)
     status = data.get('status')
     if status not in ('passed', 'failed', 'invalid_code', 'timeout', 'error', 'missing_tests'):
         raise APIError('Invalid test status.')
@@ -196,9 +209,11 @@ def test_result(request, agent_id, task_id):
                                or (review['status'] == 'approved' and status != 'passed')):
         raise APIError('Invalid review or verdict inconsistent with test outcome.')
     approved = status == 'passed' and review is not None and review['status'] == 'approved'
-    saved = Task.objects.filter(pk=task_id, assigned_agent_id=agent_id, attempts=data.get('attempt'),
+    saved = Task.objects.filter(pk=task_id, assigned_agent_id=agent_id, attempts=attempt,
                                 status='ASSIGNED', project__isnull=True, test_cases__isnull=False).update(
-        status='COMPLETED' if approved else 'FAILED', test_result=data)
-    if not saved and task.test_result != data:
-        raise APIError('This task attempt is no longer active.', 409)
+        status='COMPLETED' if approved else 'FAILED', test_result=stored)
+    if not saved:
+        task.refresh_from_db()
+        if task.assigned_agent_id != agent_id or task.attempts != attempt or not matches_report():
+            raise APIError('This task attempt is no longer active.', 409)
     return data

@@ -26,6 +26,14 @@ class ReviewTests(TestCase):
         verdict.update(status='rejected', rejectionReasons=['Returning x does not double the input.'])
         self.assertEqual(self.call(json.dumps(verdict))['rejectionReasons'], verdict['rejectionReasons'])
 
+    def test_invalid_verdict_preserves_partial_provider_usage(self):
+        calls = []
+        envelope = {'response': 'malformed', 'eval_count': 0}
+        with patch('worker.code_review.urllib.request.urlopen', return_value=io.BytesIO(json.dumps(envelope).encode())):
+            review = review_code({'ollama_url': 'http://localhost'}, 'coder', {}, {'source': 'code'}, calls)
+        self.assertEqual(review['status'], 'error')
+        self.assertEqual(calls, [dict(kind='review', completion_tokens=0, prompt_tokens=None)])
+
     def test_fail_closed(self):
         for response in ('malformed', '{}', 'null', '{"status":"approved"}'):
             self.assertEqual(self.call(response)['status'], 'error')
