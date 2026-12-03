@@ -8,6 +8,7 @@ from django.utils import timezone
 from .capabilities import save_scores
 from .models import (AIModel, Agent, BenchmarkCase, BenchmarkRun, Metric, Project, Task, TaskOutputConflict,
                      WorkerTaskResult)
+from .task_metrics import task_metrics
 from .task_retry import (OFFLINE_ERROR, after_failure, can_retry, release_abandoned_tasks, retry_exclusions,
                          retry_failed_task)
 
@@ -156,11 +157,16 @@ class RetryFlowTests(TestCase):
         self.assertEqual(Metric.objects.filter(success=False).count(), 1)
 
     def test_successful_retry_completes_the_task(self):
+        self.assertIsNone(task_metrics(self.task.pk)['passed'])
         self.fail(self.a)
+        self.assertIsNone(task_metrics(self.task.pk)['passed'])
         job = self.claim(self.b)
+        self.assertIsNone(task_metrics(self.task.pk)['passed'])
         self.post(self.b, 'result', self.body(job, status='COMPLETED', error='', output='def add(a, b): return a + b'))
         self.task.refresh_from_db()
         self.assertEqual((self.task.status, self.task.attempts), ('COMPLETED', 2))
+        self.assertEqual(task_metrics(self.task.pk), dict(task_id=self.task.pk, agent_id=None, retries=1,
+                         duration_ms=4000, prompt_tokens=40, completion_tokens=24, total_tokens=64, passed=True))
 
     # --- rule 2: the retry is reassigned ---
 
@@ -194,6 +200,13 @@ class RetryFlowTests(TestCase):
         job = self.claim(self.b)
         self.assertEqual(job['attempt'], 2)
         self.assertFalse(Metric.objects.exists())  # nothing ran, so nothing counts against A
+        response = self.post(self.b, 'result', self.body(job, status='COMPLETED', error='', output='done'))
+        self.assertEqual(response.status_code, 200)
+        # Only the second claim has retained execution evidence.
+        self.assertEqual(task_metrics(self.task.pk), dict(task_id=self.task.pk, agent_id=None, duration_ms=None,
+                         prompt_tokens=None, completion_tokens=None, total_tokens=None, retries=None, passed=True))
+        execution = WorkerTaskResult.objects.get(task=self.task)
+        self.assertEqual((execution.attempt, execution.agent_id, execution.result['output_tokens']), (2, self.b.pk, 12))
 
     def test_running_task_of_an_offline_worker_fails_after_its_deadline_and_is_reassigned(self):
         self.claim(self.a)
@@ -202,6 +215,10 @@ class RetryFlowTests(TestCase):
         WorkerTaskResult.objects.update(deadline=timezone.now() - timedelta(seconds=1))
         job = self.claim(self.b)
         self.assertEqual(job['attempt'], 2)
+        summary = task_metrics(self.task.pk)
+        self.assertEqual(summary['retries'], 1)
+        self.assertIsNone(summary['duration_ms'])
+        self.assertIsNone(summary['total_tokens'])
         lost = WorkerTaskResult.objects.get(attempt=1)
         self.assertEqual((lost.status, lost.error), ('FAILED', OFFLINE_ERROR))
         self.assertEqual(Metric.objects.filter(agent=self.a, success=False).count(), 1)

@@ -24,6 +24,7 @@
         <button class="nav-button" id="newChatBtn"><span data-icon="plus"></span><span>New chat</span><kbd>Ctrl J</kbd></button>
         <button class="nav-button" id="searchBtn"><span data-icon="search"></span><span>Search chats</span><kbd>Ctrl K</kbd></button>
         <button class="nav-button" id="taskPlansBtn"><span data-icon="file-text"></span><span>Task plans</span></button>
+        <button class="nav-button" id="dashboardBtn"><span data-icon="activity"></span><span>Agent dashboard</span></button>
         <button class="nav-button" id="agentsNav"><span data-icon="network"></span><span>Agents</span><span class="nav-count" id="navAgentCount">1</span></button>
       </nav>
       <div class="sidebar-section-heading"><span>Projects</span><button class="icon-button" id="newProjectBtn" aria-label="Create project" title="Create project" data-icon="plus"></button></div>
@@ -111,6 +112,20 @@
   <dialog class="project-dialog" id="projectDialog" aria-labelledby="projectDialogTitle"><div class="dialog-heading"><h2 id="projectDialogTitle">Create a project</h2><button class="icon-button" data-close-dialog aria-label="Close project form" data-icon="x"></button></div><form class="settings-form project-form" id="projectForm"><label for="projectName">Project name</label><input id="projectName" name="name" required maxlength="200" placeholder="Online bookstore"><label for="projectRequirements">Requirements (optional)</label><textarea id="projectRequirements" name="requirements" rows="4" maxlength="100000" placeholder="What should this project do?"></textarea><button class="button button-primary" type="submit">Create project</button></form></dialog>
   <dialog class="search-dialog" id="searchDialog" aria-labelledby="searchTitle"><div class="search-field"><span data-icon="search"></span><label class="sr-only" id="searchTitle" for="searchInput">Search chats</label><input id="searchInput" placeholder="Search your conversations..." autocomplete="off" maxlength="200"><button class="key-button" data-close-dialog aria-label="Close search">Esc</button></div><div class="search-results" id="searchResults"></div><div class="search-footer">Search saved titles and messages in this project</div></dialog>
   <dialog class="shortcuts-dialog" id="shortcutsDialog" aria-labelledby="shortcutsTitle"><div class="dialog-heading"><h2 id="shortcutsTitle">Keyboard shortcuts</h2><button class="icon-button" data-close-dialog aria-label="Close shortcuts" data-icon="x"></button></div><dl class="shortcut-list"><div><dt>New chat</dt><dd><kbd>Ctrl</kbd><kbd>J</kbd></dd></div><div><dt>Search chats</dt><dd><kbd>Ctrl</kbd><kbd>K</kbd></dd></div><div><dt>Send message</dt><dd><kbd>Enter</kbd></dd></div><div><dt>New line</dt><dd><kbd>Shift</kbd><kbd>Enter</kbd></dd></div><div><dt>Close panel or dialog</dt><dd><kbd>Esc</kbd></dd></div></dl></dialog>
+  <dialog class="dashboard-dialog" id="dashboardDialog" aria-labelledby="dashboardTitle">
+    <div class="dialog-heading"><div><h2 id="dashboardTitle">Agent dashboard</h2><p>Specialists compared on correctness, quality and speed, from their real task results</p></div><button class="icon-button" data-close-dialog aria-label="Close agent dashboard" data-icon="x"></button></div>
+    <div class="dashboard-content">
+      <div class="dashboard-filters">
+        <label for="dashboardPeriod">Period</label><select id="dashboardPeriod"><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="all">All time</option></select>
+        <label for="dashboardType">Task type</label><select id="dashboardType"><option value="">All types</option></select>
+        <button class="button button-secondary" id="refreshDashboardBtn" type="button">Refresh</button>
+      </div>
+      <p class="plan-error" id="dashboardError" role="alert" hidden></p>
+      <div class="dashboard-leaders" id="dashboardLeaders"></div>
+      <div class="dashboard-table-wrap"><table class="dashboard-table" id="dashboardTable" aria-describedby="dashboardNote" aria-busy="false"><caption class="sr-only">Agent comparison</caption><thead><tr id="dashboardHead"></tr></thead><tbody id="dashboardBody"></tbody></table></div>
+      <p class="dashboard-note" id="dashboardNote"></p>
+    </div>
+  </dialog>
   <dialog class="plans-dialog" id="plansDialog" aria-labelledby="plansTitle">
     <div class="dialog-heading"><div><h2 id="plansTitle">Task plans</h2><p id="planProjectName"></p></div><button class="icon-button" data-close-dialog aria-label="Close task plans" data-icon="x"></button></div>
     <div class="plans-content">
