@@ -684,10 +684,10 @@
     section.append(summary, track);
 
     const labels = { PENDING: "Pending", ASSIGNED: "Assigned", IN_PROGRESS: "In progress",
-      COMPLETED: "Completed", FAILED: "Failed", OTHER: "Other" };
+      COMPLETED: "Completed", FAILED: "Failed", CANCELLED: "Cancelled", OTHER: "Other" };
     const states = node("div", "project-progress-states");
     for (const [status, label] of Object.entries(labels)) {
-      if (status === "OTHER" && !progress.states[status]) continue;
+      if ((status === "OTHER" || status === "CANCELLED") && !progress.states[status]) continue;
       const card = node("div", `project-progress-state status-${status.toLowerCase()}`);
       card.append(node("strong", "", String(progress.states[status] || 0)), node("span", "", label));
       states.append(card);

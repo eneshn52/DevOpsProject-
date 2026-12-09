@@ -246,7 +246,7 @@ def project_plans(request, project_id):
         states['OTHER'] = 0
         for row in project.tasks.values('status').annotate(count=Count('pk')):
             status = row['status'] if row['status'] in states else 'OTHER'
-            states[status] = row['count']
+            states[status] += row['count']
         total = sum(states.values())
         completed = states.get('COMPLETED', 0)
         return {'items': [plan_json(plan) for plan in rows[:20]],

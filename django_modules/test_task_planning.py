@@ -361,7 +361,7 @@ class TaskPlanningTests(TestCase):
             'total': 5,
             'completed': 2,
             'percent': 40,
-            'states': {'PENDING': 1, 'ASSIGNED': 0, 'IN_PROGRESS': 1, 'COMPLETED': 2, 'FAILED': 1, 'OTHER': 0},
+            'states': {'PENDING': 1, 'ASSIGNED': 0, 'IN_PROGRESS': 1, 'COMPLETED': 2, 'FAILED': 1, 'CANCELLED': 0, 'OTHER': 0},
         })
 
     def test_empty_project_dashboard_progress_is_zero(self):
@@ -371,7 +371,7 @@ class TaskPlanningTests(TestCase):
             'total': 0,
             'completed': 0,
             'percent': 0,
-            'states': {'PENDING': 0, 'ASSIGNED': 0, 'IN_PROGRESS': 0, 'COMPLETED': 0, 'FAILED': 0, 'OTHER': 0},
+            'states': {'PENDING': 0, 'ASSIGNED': 0, 'IN_PROGRESS': 0, 'COMPLETED': 0, 'FAILED': 0, 'CANCELLED': 0, 'OTHER': 0},
         })
 
     def test_csrf_and_workspace_access_rules_apply_to_plans(self):
