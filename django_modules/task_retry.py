@@ -18,7 +18,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from .agent_profiles import refresh_profile
-from .models import Agent, Metric, Task, WorkerTaskResult
+from .models import Agent, Metric, Project, Task, WorkerTaskResult
 from .scheduler import is_eligible
 from .task_results import fail_conflicts_for_task
 
@@ -44,6 +44,9 @@ def retry_failed_task(task, attempt):
     """
     if not can_retry(attempt, max_attempts()) or hasattr(task, 'benchmark_case'):
         return False
+    if task.project_id and Project.objects.filter(pk=task.project_id, status='CANCELLED').exists():
+        return False  # FR-30: a cancelled project's failed task stays FAILED instead of re-queuing
+
     requeued = bool(Task.objects.filter(pk=task.pk, status='FAILED', attempts=attempt)
                     .update(status='PENDING', assigned_agent=None))
     if requeued:

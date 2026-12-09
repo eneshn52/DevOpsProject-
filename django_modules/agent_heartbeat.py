@@ -44,8 +44,15 @@ def heartbeat(request, agent_id):
     if alive and status not in WORKER_STATUSES:
         raise APIError('status must be IDLE or BUSY.')
     task = reported_task(data, status) if alive else None
+    cancelled = None
+    if task is not None and task.status == 'CANCELLED':
+        # FR-30 hard cancel: the master already freed this worker; tell it to stop the model call.
+        cancelled, task, status = task, None, 'IDLE'
     with transaction.atomic():
         agent = Agent.objects.exclude(role='MASTER').select_for_update().get(pk=agent_id)
         agent.status, agent.current_task, agent.last_heartbeat = status, task, timezone.now()
         agent.save(update_fields=['status', 'current_task', 'last_heartbeat'])
-    return heartbeat_json(agent)
+    result = heartbeat_json(agent)
+    if cancelled is not None:
+        result['cancelTaskId'] = str(cancelled.pk)
+    return result
