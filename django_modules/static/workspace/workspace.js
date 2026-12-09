@@ -424,6 +424,19 @@
     sequence: 0, pollTimer: null, submission: null, sending: false, view: "tasks", runSequence: 0, runStatus: null };
   const RUN_LABELS = { PLANNING: "Planning", IN_PROGRESS: "Running", PAUSED: "Paused", COMPLETED: "Completed", FAILED: "Failed", CANCELLED: "Cancelled" };
 
+  /** FR-3: say how the project's requirements document is split so that every section fits the smallest agent. */
+  async function loadRequirementSections() {
+    const projectId = plans.projectId, line = $("requirementSections");
+    line.hidden = true; line.title = "";
+    const data = await apiRequest(`/api/projects/${projectId}/sections/`);
+    if (plans.projectId !== projectId || !data.sections.length) return;
+    const count = `${data.sections.length} ${data.sections.length === 1 ? "section" : "sections"}`;
+    const basis = data.limit.agent ? `smallest ${data.limit.basis} agent: ${data.limit.agent}, ${data.limit.contextWindow.toLocaleString()}-token context` : `default ${data.limit.contextWindow.toLocaleString()}-token context, no agent has one yet`;
+    line.textContent = `Requirements document: ${count}, each within ${data.limit.tokens.toLocaleString()} tokens (${basis}).`;
+    line.title = data.sections.map(/* One line per section for the tooltip. */ (section) => `${section.index}. ${section.title} · ${section.tokens.toLocaleString()} tokens`).join("\n");
+    line.hidden = false;
+  }
+
   /** FR-30: load the project's run state (status, task counts, audit log) into the plans dialog. */
   async function loadProjectRun() {
     const projectId = plans.projectId, sequence = ++plans.runSequence;
@@ -948,6 +961,7 @@
     $("planProjectName").textContent = project?.name || "Current project";
     openDialog("plansDialog"); syncPlanControls();
     loadProjectRun().catch(showPlanError);
+    loadRequirementSections().catch(showPlanError);
     try { await loadPlanHistory(); } catch (error) { showPlanError(error); }
   };
   $("planPicker").onchange = async /* Load the selected saved plan and its dependency details. */ () => {

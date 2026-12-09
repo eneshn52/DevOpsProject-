@@ -26,6 +26,7 @@ from django_modules import task_execution
 from django_modules import project_control
 from django_modules import docs_generation
 from django_modules import agent_dashboard
+from django_modules import document_splitting
 from django_modules import project_download
 
 urlpatterns = [
@@ -42,6 +43,7 @@ urlpatterns = [
     path('api/workspace/import/', workspace_api.import_workspace, name='workspace_import'),
     path('api/projects/', workspace_api.projects, name='projects'),
     path('api/projects/<int:project_id>/', workspace_api.project_detail, name='project_detail'),
+    path('api/projects/<int:project_id>/sections/', document_splitting.project_sections_view, name='project_sections'),
     path('api/projects/<int:project_id>/repository/', project_download.project_repository, name='project_repository'),
     path('api/projects/<int:project_id>/download/', project_download.project_download, name='project_download'),
     path('api/projects/<int:project_id>/plans/', task_planning.project_plans, name='project_plans'),

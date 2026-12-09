@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from .chat_service import call_model
 from .integration import integrate_plan, integration_json, latest_integration
+from .document_splitting import planning_requirements
 from .models import Project, Task, TaskDependency, TaskPlan
 from .workspace_api import APIError, endpoint, master_record, payload, project_record, text, uuid_value
 
@@ -155,7 +156,8 @@ def reserve_plan(project_id, identifier, request_text):
             raise APIError('Configure a master model in Settings before generating a plan.', 409, 'MASTER_NOT_CONFIGURED')
         plan = TaskPlan.objects.create(
             id=identifier, project=project, request_text=request_text,
-            project_context={'name': project.name, 'requirements': project.requirements_text[:6000],
+            # FR-3: a long document reaches the planner as the start of every section, not only its first 6000 characters.
+            project_context={'name': project.name, 'requirements': planning_requirements(project),
                              'summary': project.spec_summary[:2000]},
             model_name=master.ai_model.ollama_name, agent_name=master.name,
         )
