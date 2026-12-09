@@ -134,7 +134,7 @@ Use `Task.objects.create()` or `task.save()` for task creation and type edits. D
 
 Apply the migration with `python manage.py migrate`. Verify FR-13 and its integrations with `python -m pytest django_modules/test_task_classification.py django_modules/test_task_planning.py django_modules/test_task_distribution.py django_modules/test_scheduler.py` against the configured PostgreSQL test database.
 
-For local PostgreSQL bound to IPv4 on Windows, use `$env:DB_HOST = '127.0.0.1'` if live worker tests time out connecting through `localhost`. The FR-13 full-suite verification used this setting. For Docker, rebuild and restart the web service with `docker compose --env-file .env.docker up -d --build web`; its startup applies migrations automatically.
+`DB_HOST` now defaults to `127.0.0.1` (not `localhost`, which on Windows tries IPv6 first and made live worker tests time out); set it only if your PostgreSQL is elsewhere. For Docker, rebuild and restart the web service with `docker compose --env-file .env.docker up -d --build web`; its startup applies migrations automatically.
 
 ## Project integration (FR-20)
 

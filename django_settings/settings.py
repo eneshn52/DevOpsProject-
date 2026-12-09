@@ -106,7 +106,9 @@ else:
             'NAME': os.getenv('DB_NAME', 'devops_db'),
             'USER': os.getenv('DB_USER', 'postgres'),
             'PASSWORD': os.getenv('DB_PASSWORD', 'postgres'),
-            'HOST': os.getenv('DB_HOST', 'localhost'),
+            # 127.0.0.1, not 'localhost': on Windows 'localhost' tries ::1 first, which Docker
+            # (IPv4-only port) leaves hanging for the whole connect_timeout on every new connection.
+            'HOST': os.getenv('DB_HOST', '127.0.0.1'),
             'PORT': os.getenv('DB_PORT', '5432'),
             'OPTIONS': {'connect_timeout': int(os.getenv('DB_CONNECT_TIMEOUT', '5'))},
         }
