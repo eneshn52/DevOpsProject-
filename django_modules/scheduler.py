@@ -70,7 +70,7 @@ def score(agent_scores, weights, queued):
     return weighted_sum / total_weight - QUEUE_PENALTY * queued
 
 
-def pick_task_for(agent, ready_tasks, candidates, now, scores, queued, failed, weights):
+def pick_task_for(agent, ready_tasks, candidates, now, scores, queued, failed, weights, wait_for_busy=False):
     """Return the task the asking agent should take now, or None.
 
     agent:       the Agent asking for work
@@ -90,6 +90,9 @@ def pick_task_for(agent, ready_tasks, candidates, now, scores, queued, failed, w
           * if the asking agent has the highest score, return this task;
           * otherwise move on to the next task (a better agent will ask for it).
       - On a tie for the highest score, the asking agent wins (it is idle and here now).
+      - Another agent that already holds a task does not compete: a worker runs one task at a
+        time, so waiting for it would leave the asking agent idle. Pass wait_for_busy=True for the
+        older rule, where a busy agent still competes with QUEUE_PENALTY points off per held task.
       - Stored task capability weights take precedence; unclassified legacy/unsaved tasks use
         the supplied type table, then DEFAULT_WEIGHTS for types missing from the table.
       - No task won: return None.
@@ -114,6 +117,8 @@ def pick_task_for(agent, ready_tasks, candidates, now, scores, queued, failed, w
                 continue
             if not is_eligible(candidate, task, now, failed_agents):
                 continue
+            if not wait_for_busy and candidate.pk != agent.pk and queued.get(candidate.pk, 0) > 0:
+                continue  # busy with its own task: it cannot take this one now
 
             candidate_score = score(scores[candidate.pk], task_weights, queued.get(candidate.pk, 0))
 

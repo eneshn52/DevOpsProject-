@@ -93,6 +93,9 @@ PLANNER_NUM_CTX = int(os.getenv('PLANNER_NUM_CTX', '16384'))
 # Which worker tasks receive the project's requirements document in their prompt (cut to fit the agent's
 # context window): 'all' plan tasks, only the 'contract' (REQUIREMENTS) tasks, or 'none'.
 TASK_REQUIREMENTS = os.getenv('TASK_REQUIREMENTS', 'all').strip().lower()
+# FR-14: False (default) = a ready task goes to the best agent that is free now. True = a busy agent still
+# competes with 10 points off per task it holds, so tasks can wait for a much better agent.
+SCHEDULER_WAIT_FOR_BUSY_AGENTS = os.getenv('SCHEDULER_WAIT_FOR_BUSY_AGENTS', 'False').lower() in ('true', '1', 'yes')
 AGENT_HEARTBEAT_INTERVAL = int(os.getenv('AGENT_HEARTBEAT_INTERVAL', '10'))
 AGENT_HEARTBEAT_TIMEOUT = int(os.getenv('AGENT_HEARTBEAT_TIMEOUT', '30'))
 

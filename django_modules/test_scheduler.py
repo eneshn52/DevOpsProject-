@@ -139,6 +139,34 @@ def test_queue_penalty_lets_another_agent_win():
     assert pick(c, [backend], [a, b, c], queued={1: 1}) is backend   # A drops to 75.5
 
 
+STRONG = {'coding': 95, 'reasoning': 95, 'context': 95, 'speed': 95}
+WEAK = {'coding': 60, 'reasoning': 60, 'context': 60, 'speed': 60}
+
+
+def test_busy_agent_does_not_block_an_idle_one_however_much_better_it_is():
+    """35 points apart: the old 10-point penalty kept every task waiting for the strong agent."""
+    strong, weak = make_agent(pk=1), make_agent(pk=2)
+    backend = make_task(pk=10, type='BACKEND')
+    scores = {1: STRONG, 2: WEAK}
+    assert pick(weak, [backend], [strong, weak], scores=scores) is None                    # strong is free: it wins
+    assert pick(weak, [backend], [strong, weak], queued={1: 1}, scores=scores) is backend  # strong is busy: weak works
+
+
+def test_idle_agents_still_compete_on_score_while_another_is_busy():
+    a, b, c = trio()
+    backend = make_task(pk=10, type='BACKEND')
+    assert pick(b, [backend], [a, b, c], queued={1: 1}) is None       # C (85) is free and beats B (79)
+    assert pick(c, [backend], [a, b, c], queued={1: 1}) is backend
+
+
+def test_older_rule_lets_tasks_wait_for_a_much_better_busy_agent():
+    strong, weak = make_agent(pk=1), make_agent(pk=2)
+    backend = make_task(pk=10, type='BACKEND')
+    args = (weak, [backend], [strong, weak], NOW, {1: STRONG, 2: WEAK}, {1: 1}, {}, WEIGHTS)
+    assert pick_task_for(*args, wait_for_busy=True) is None       # 95 - 10 still beats 60
+    assert pick_task_for(*args) is backend
+
+
 def test_agent_that_failed_is_not_a_competitor():
     a, b, c = trio()
     backend = make_task(pk=10, type='BACKEND')
