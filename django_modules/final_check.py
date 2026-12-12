@@ -200,6 +200,11 @@ def next_round(plan):
 def create_tasks(plan, round_no, problems, missing, files, tasks):
     """Save one task per file. problems: {path: [text]}, missing: {path: purpose}. Returns the new tasks."""
     contracts = [task.pk for task in tasks if task.type == 'REQUIREMENTS' and task.status == 'COMPLETED']
+    # Every task that wrote a path: a fix that depends on all of them also settles a conflict between them (FR-24).
+    writers = {}
+    for task_id, artifact in latest_artifacts(tasks).items():
+        for item in artifact.files.get('files', []):
+            writers.setdefault(item['path'], set()).add(task_id)
     created = []
     with transaction.atomic():
         for number, path in enumerate([*problems, *missing], start=1):
@@ -209,7 +214,7 @@ def create_tasks(plan, round_no, problems, missing, files, tasks):
                 instructions = (f'Rewrite the complete file {path} so that the problems below are fixed. Keep everything '
                                 f'else in the file as it is.\nProblems found by the final check:\n{listed}\n'
                                 f'The current file is in the prerequisite outputs. Return only {path}.')
-                depends = [files[path]['taskId'], *contracts]
+                depends = [files[path]['taskId'], *sorted(writers.get(path, ())), *contracts]
             else:
                 purpose = f' Purpose: {missing[path]}' if missing[path] else ''
                 title, criteria = f'Create {path}', [f'The answer contains {path}']

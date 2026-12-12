@@ -54,6 +54,24 @@ class MergeRuleTests(SimpleTestCase):
         self.assertEqual(conflicts, [{'path': 'backend/app.py', 'tasks': ['api', 'db']}])
         self.assertEqual(files['backend/app.py']['task'], 'api')
 
+    def test_resolver_that_depends_on_both_sides_settles_the_conflict(self):
+        """FR-24 with FR-20: two pages both wrote app.js, a resolver merged them; the integration must not fail."""
+        outputs = [(4, 'T4', [{'path': 'frontend/app.js', 'content': 'add'}]),
+                   (5, 'T5', [{'path': 'frontend/app.js', 'content': 'search'}]),
+                   (9, 'fr24-1', [{'path': 'frontend/app.js', 'content': 'add+search'}])]
+        files, conflicts, overrides = merge_outputs(outputs, {4: set(), 5: set(), 9: {4, 5}})
+        self.assertEqual(conflicts, [])
+        self.assertEqual(files['frontend/app.js']['content'], 'add+search')
+        self.assertEqual(overrides, [{'path': 'frontend/app.js', 'from': 'T4', 'to': 'fr24-1'}])
+
+    def test_rewrite_that_knows_only_one_side_leaves_the_conflict_open(self):
+        outputs = [(4, 'T4', [{'path': 'frontend/app.js', 'content': 'add'}, {'path': 'frontend/styles.css', 'content': 'a'}]),
+                   (5, 'T5', [{'path': 'frontend/app.js', 'content': 'search'}, {'path': 'frontend/styles.css', 'content': 'b'}]),
+                   (9, 'fix', [{'path': 'frontend/app.js', 'content': 'add, improved'}])]
+        _, conflicts, _ = merge_outputs(outputs, {4: set(), 5: set(), 9: {4}})
+        self.assertEqual(conflicts, [{'path': 'frontend/app.js', 'tasks': ['T4', 'T5']},
+                                     {'path': 'frontend/styles.css', 'tasks': ['T4', 'T5']}])
+
     def test_identical_content_is_not_a_conflict(self):
         _, conflicts, overrides = merge_outputs(
             [(1, 'api', [{'path': 'backend/requirements.txt', 'content': 'flask\n'}]),

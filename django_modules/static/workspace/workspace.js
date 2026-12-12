@@ -656,7 +656,7 @@
     link.target = "_blank"; link.rel = "noopener noreferrer";
     const checkText = /* Describe one round of the final check. */ (data) => [data.message,
       ...data.requeued.map((title) => `Queued again: ${title}`),
-      ...data.findings.map((item) => `${item.path}: ${item.problem}`),
+      ...data.findings.map((item) => `${item.source === "master" ? "[master] " : item.source === "check" ? "[check] " : ""}${item.path}: ${item.problem}`),
       ...data.created.map((task) => `New task ${task.key}: ${task.title}`),
       data.tests ? `Tests: ${data.tests.message}` : "", data.round ? `Master review: ${data.review}` : ""].filter(Boolean).join("\n");
     const runText = /* Describe the generated app's state. */ (data) => [data.message, data.command ? `Started with: ${data.command}` : "", data.log].filter(Boolean).join("\n");
