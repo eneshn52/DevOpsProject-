@@ -604,6 +604,7 @@
     if (data.message) section.append(node("small", "", `Latest commit: ${data.message}`));
     const actions = node("div", "plan-code-actions"), download = node("a", "button button-secondary", "Download .zip");
     download.href = data.downloadUrl; download.download = data.downloadName;
+    download.title = "Everything on this project's branch, from all of its plans";
     actions.append(download);
     if (data.url) {
       const link = node("a", "button button-secondary", "Open Git branch");
@@ -656,6 +657,12 @@
         if (commands.length) section.append(node("small", "", `${label}: ${commands.join(" && ")}`));
       }
       if (result.warnings.length) section.append(node("small", "", result.warnings.join(" ")));
+      if (result.status === "COMPLETED" && result.commit) {
+        // One project has one branch for all of its plans; this is only what this plan produced.
+        const actions = node("div", "plan-code-actions"), download = node("a", "button button-secondary", "Download this plan (.zip)");
+        download.href = `/api/projects/${plans.projectId}/download/?plan=${encodeURIComponent(plan.id)}`; download.download = "";
+        actions.append(download); section.append(actions);
+      }
     }
     if (ready) {
       const button = node("button", "button button-secondary", result ? "Integrate again" : "Integrate project");

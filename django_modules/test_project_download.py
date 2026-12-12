@@ -9,7 +9,7 @@ from django.test import Client, SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 
 from .git_repo import commit_files
-from .models import Project, ProjectIntegration, TaskPlan
+from .models import CodeArtifact, DocsRun, Project, ProjectIntegration, Task, TaskPlan
 from .project_download import checkout_command, folder_name, safe_branch, web_url
 
 HAS_GIT = shutil.which('git') is not None
@@ -149,6 +149,61 @@ class ProjectDownloadTests(TestCase):
         Project.objects.filter(pk=other.pk).update(git_branch=f'project/{other.pk}-blog')
         self.assertEqual(list(self.unzip(self.download())), [f'{self.slug}/backend/app.py'])
         self.assertEqual(list(self.unzip(self.download(other))), [f'{other.pk}-blog/blog.py'])
+
+    # --- one plan's .zip ---
+
+    def integrated_plan(self, title, files, message='Integrate'):
+        """A plan whose integration committed these files; returns (plan, integration)."""
+        commit = self.commit(files, message)
+        plan = TaskPlan.objects.create(project=self.project, request_text='Build', title=title, status='READY',
+                                       model_name='m', agent_name='Master')
+        integration = ProjectIntegration.objects.create(
+            plan=plan, project=self.project, status='COMPLETED', fingerprint=title, branch=self.branch, commit=commit,
+            files=[{'path': path, 'task': None, 'bytes': len(text), 'sha256': ''} for path, text in files.items()],
+            completed_at=timezone.now())
+        return plan, integration
+
+    def plan_download(self, plan_id, project=None):
+        return self.client.get(f'/api/projects/{(project or self.project).pk}/download/?plan={plan_id}')
+
+    def test_plan_download_holds_only_that_plans_files(self):
+        self.integrated_plan('Calculator', {'backend/calculator.py': 'calc = 1\n', 'README.md': '# Calculator\n'})
+        library, integration = self.integrated_plan('Library', {'backend/app.py': 'books = []\n', 'README.md': '# Library\n'})
+        response = self.plan_download(library.pk)
+        self.assertEqual(self.unzip(response), {f'{self.slug}/backend/app.py': b'books = []\n',
+                                                f'{self.slug}/README.md': b'# Library\n'})
+        self.assertEqual(response['Content-Disposition'],
+                         f'attachment; filename="{self.slug}-plan-{str(library.pk)[:8]}.zip"')
+        self.assertEqual(response['X-Git-Commit'], integration.commit)
+        # The plain download is still the whole branch, with both plans' files.
+        self.assertIn(f'{self.slug}/backend/calculator.py', self.unzip(self.download()))
+
+    def test_plan_download_keeps_the_plans_own_version_of_a_file(self):
+        first, _ = self.integrated_plan('First', {'backend/app.py': 'version = 1\n'})
+        self.integrated_plan('Second', {'backend/app.py': 'version = 2\n'})
+        self.assertEqual(self.unzip(self.plan_download(first.pk)), {f'{self.slug}/backend/app.py': b'version = 1\n'})
+
+    def test_plan_download_includes_the_documentation_written_for_it(self):
+        plan, integration = self.integrated_plan('Library', {'backend/app.py': 'books = []\n'})
+        run = DocsRun.objects.create(project=self.project, plan=plan, integration=integration, kind='FULL')
+        task = Task.objects.create(project=self.project, docs_run=run, title='Guide', type='DOCUMENTATION', status='COMPLETED')
+        page = {'path': 'docs/README.md', 'content': '# Guide\n'}
+        commit = self.commit({page['path']: page['content']}, 'Docs')
+        CodeArtifact.objects.create(task=task, attempt=1, files={'files': [page], 'commit': commit})
+        self.commit({'backend/other.py': 'unrelated = True\n'}, 'Another plan')
+        self.assertEqual(self.unzip(self.plan_download(plan.pk)), {f'{self.slug}/backend/app.py': b'books = []\n',
+                                                                    f'{self.slug}/docs/README.md': b'# Guide\n'})
+
+    def test_plan_download_needs_a_completed_integration_of_this_project(self):
+        self.commit({'backend/app.py': 'x = 1\n'})
+        plan = TaskPlan.objects.create(project=self.project, request_text='Build', title='Open', status='READY',
+                                       model_name='m', agent_name='Master')
+        response = self.plan_download(plan.pk)
+        self.assertEqual((response.status_code, response.json()['code']), (404, 'NO_GENERATED_CODE'))
+        other = Project.objects.create(name='Other', git_branch=self.branch)
+        for plan_id, target in ((plan.pk, other), ('not-a-plan-id', self.project)):
+            response = self.plan_download(plan_id, target)
+            self.assertEqual((response.status_code, response.json()['code']), (404, 'PLAN_NOT_FOUND'))
 
     def test_archived_project_can_still_be_downloaded(self):
         self.commit({'backend/app.py': 'x = 1\n'})
