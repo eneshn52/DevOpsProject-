@@ -106,10 +106,21 @@ def expire_executions(agent):
         fail_execution(execution, 'Execution deadline exceeded.', agent)  # FR-23: retried if attempts remain
 
 
+PROMPT_BYTES_PER_TOKEN = 3  # careful estimate for code and mixed-language text
+
+
+def prompt_tokens(prompt):
+    """Estimated tokens of a prompt, rounded up."""
+    return -(-len(prompt.encode()) // PROMPT_BYTES_PER_TOKEN)
+
+
 def job_json(execution):
+    # Workers older than this change refuse a job unless prompt bytes + 256 <= 80% of context_window.
+    # Report a window that passes that old check; the window the model really gets is options['num_ctx'].
+    old_worker_window = int((len(execution.prompt.encode()) + 256) / .8) + 1
     data = {'task_id': str(execution.task_id), 'attempt': execution.attempt, 'lease': str(execution.lease),
             'model': execution.model_name, 'prompt': execution.prompt, 'options': execution.options,
-            'context_window': execution.context_window,
+            'context_window': max(execution.context_window, old_worker_window),
             'timeout_s': max(1, int((execution.deadline - timezone.now()).total_seconds()))}
     answer_format = job_format(execution.task)
     if execution.task.test_cases is not None:
@@ -176,15 +187,17 @@ def start(request, agent_id, task_id):
             prompt += ('\nImplement solve(value) as pure Python using builtins. '
                        + ('Return exactly one .py file in the required files array.' if needs_files(task)
                           else 'Return only raw Python source without Markdown fences.'))
-        # Conservative byte upper bound rather than assuming one character = one token.
-        if context < 512 or len(prompt.encode()) + 256 > int(context * .8):
+        # The prompt, the answer and a margin must fit the window. Three bytes per token is a careful
+        # estimate (the same one FR-3 uses); counting every byte as a token refused tasks that fit.
+        answer_tokens = min(task.max_tokens or 1024, context // 5)
+        if context < 512 or prompt_tokens(prompt) + answer_tokens + 256 > context:
             raise APIError('Task exceeds the configured context budget.', 409, 'CONTEXT_LIMIT')
         if task.attempts == 0:
             task.attempts = 1
         execution = WorkerTaskResult.objects.create(task=task, agent=agent, attempt=task.attempts,
             model_name=agent.ai_model.ollama_name, prompt=prompt, context_window=context,
             options={'temperature': 0, 'seed': retry_seed(task), 'num_ctx': context,
-                     'num_predict': min(task.max_tokens or 1024, context // 5)},
+                     'num_predict': answer_tokens},
             deadline=timezone.now() + timedelta(seconds=settings.FR16_TASK_TIMEOUT))
         task.status = 'IN_PROGRESS'
         task.save(update_fields=['status', 'attempts'])

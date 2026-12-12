@@ -200,7 +200,7 @@ class ExecutionApiTests(TestCase):
         self.assertEqual(self.post('start', {}).status_code, 200)
 
     def test_context_guard_does_not_reserve_task(self):
-        self.task.instructions = 'x' * 10000
+        self.task.instructions = 'x' * 30000
         self.task.save()
         self.assertEqual(self.post('start', {}).status_code, 409)
         self.assertFalse(WorkerTaskResult.objects.exists())
@@ -237,10 +237,34 @@ class ExecutionApiTests(TestCase):
         self.assertNotIn('Unrelated confidential output.', prompt)
 
     def test_oversized_task_specific_context_does_not_reserve_execution(self):
-        self.task.worker_context = 'x' * 10000
+        self.task.worker_context = 'x' * 30000
         self.task.save()
         self.assertEqual(self.post('start', {}).status_code, 409)
         self.assertFalse(WorkerTaskResult.objects.exists())
+
+    def test_context_guard_counts_tokens_not_bytes(self):
+        """A 10,000-byte prompt is about 3,400 tokens: with the answer it fits an 8,192-token window."""
+        self.task.instructions = 'x' * 10000
+        self.task.max_tokens = 3000
+        self.task.save()
+        job = self.start()
+        self.assertEqual(job['options']['num_ctx'], 8192)
+        self.assertEqual(job['options']['num_predict'], 8192 // 5)  # the answer is capped at a fifth of the window
+        # A worker that still has the old byte rule must accept the job too.
+        self.assertLessEqual(len(job['prompt'].encode()) + 256, int(job['context_window'] * .8))
+        self.assertEqual(WorkerTaskResult.objects.get().context_window, 8192)
+
+    def test_context_guard_leaves_room_for_the_answer(self):
+        """8,192 tokens hold 1,638 for the answer and 256 spare: the prompt may use 6,298 tokens (18,894 bytes)."""
+        self.task.max_tokens = 3000
+        self.task.title, self.task.expected_output, self.task.worker_context, self.task.acceptance_criteria = 'T', '', '', []
+        fixed = len('Task: T\nInstructions:\n\nExpected output:\n'.encode())
+        self.task.instructions = 'x' * (18894 - fixed)
+        self.task.save()
+        self.assertEqual(self.post('start', {}).status_code, 200)
+        WorkerTaskResult.objects.all().delete()
+        Task.objects.filter(pk=self.task.pk).update(status='ASSIGNED', instructions='x' * (18894 - fixed + 1))
+        self.assertEqual(self.post('start', {}).status_code, 409)
 
 
 @override_settings(FR16_WORKER_TOKENS={'1': 'test-fr16'})

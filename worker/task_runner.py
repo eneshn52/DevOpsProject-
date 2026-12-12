@@ -101,7 +101,10 @@ def generate(job, config, cancel=None):
         signature = hmac.new(config['shared_token'].encode(), json.dumps(unsigned, sort_keys=True, separators=(',', ':')).encode(), hashlib.sha256).hexdigest()
         if not config['shared_token'] or not hmac.compare_digest(signature, str(job.get('signature', ''))):
             raise ValueError('Master task signature is invalid.')
-        if len(job['prompt'].encode()) + 256 > int(job['context_window'] * .8):
+        # Same rule as the master: prompt (three bytes per token), answer and a margin must fit the window.
+        options = job.get('options') or {}
+        window = options.get('num_ctx') or job['context_window']
+        if -(-len(job['prompt'].encode()) // 3) + options.get('num_predict', 0) + 256 > window:
             raise ValueError('Input exceeds conservative context budget.')
         headers = {'Content-Type': 'application/json'}
         if config['ollama_key']:
