@@ -17,7 +17,7 @@ from django.utils import timezone
 from .task_execution import sign_job
 from django_modules.models import AIModel, Agent, Metric, Project, Task, TaskDependency, TaskPlan
 from .task_metrics import task_metrics
-from .models import WorkerTaskResult
+from .models import DocsRun, WorkerTaskResult
 from worker import task_runner as execute
 from worker import worker as original_worker
 from worker.worker import DEFAULTS, Workspace
@@ -230,11 +230,81 @@ class ExecutionApiTests(TestCase):
 
         self.assertIn('Use the shared API contract for this task.', prompt)
         self.assertIn('[API contract]\nGET /items returns a JSON list.', prompt)
-        self.assertNotIn('Project-wide private requirements', prompt)
+        # The project's requirements document is part of every plan task's prompt (see the tests below);
+        # the planner's own context, other tasks and unrelated outputs are not.
+        self.assertIn('Project-wide private requirements', prompt)
         self.assertNotIn('Project-wide private context', prompt)
         self.assertNotIn('Unrelated project request', prompt)
         self.assertNotIn('Unrelated secret task', prompt)
         self.assertNotIn('Unrelated confidential output.', prompt)
+
+    # --- the requirements document reaches the worker ---
+
+    def plan_task(self, requirements, **fields):
+        """Turn self.task into a task of a saved plan in a project with this requirements document."""
+        project = Project.objects.create(name='Library', requirements_text=requirements)
+        plan = TaskPlan.objects.create(project=project, request_text='Build it', model_name='planner', agent_name='master')
+        Task.objects.filter(pk=self.task.pk).update(project=project, plan=plan, **fields)
+        self.task.refresh_from_db()
+        return project
+
+    def test_plan_task_receives_the_whole_requirements_document_when_it_fits(self):
+        document = '1. Scope\nExactly two pages.\n\n5. API\nPOST /api/books returns 201.'
+        self.plan_task(document)
+        prompt = self.start()['prompt']
+        self.assertIn('Project requirements document', prompt)
+        self.assertIn(document + '\n(end of the requirements document)', prompt)
+        self.assertNotIn('shortened to fit', prompt)
+        # The answer format stays last, after the document.
+        self.assertLess(prompt.index('POST /api/books returns 201.'), prompt.index('Answer with JSON only'))
+
+    def test_long_requirements_document_is_cut_to_the_room_the_agent_has(self):
+        document = '\n\n'.join(f'# Chapter {n}\n' + f'chapter{n} rule. ' * 400 for n in range(1, 9))  # about 50,000 bytes
+        self.plan_task(document)
+        job = self.start()
+        prompt = job['prompt']
+        self.assertIn('(shortened to fit: the start of every section)', prompt)
+        for n in range(1, 9):
+            self.assertIn(f'# Chapter {n}', prompt)
+        self.assertNotIn(document, prompt)
+        # Half of the 8,192-token window at most, and the whole prompt still fits with the answer.
+        part = prompt[prompt.index('Project requirements document'):prompt.index('(end of the requirements document)')]
+        self.assertLessEqual(len(part.encode()), 8192 // 2 * 3)
+        self.assertLessEqual(-(-len(prompt.encode()) // 3) + job['options']['num_predict'] + 256, 8192)
+
+    def test_requirements_document_never_blocks_a_task_that_fits_without_it(self):
+        self.plan_task('The library has two pages. ' * 300, instructions='x' * 18000)  # leaves room for under 600 bytes
+        prompt = self.start()['prompt']
+        self.assertNotIn('Project requirements document', prompt)
+
+    @override_settings(TASK_REQUIREMENTS='none')
+    def test_requirements_document_can_be_turned_off(self):
+        self.plan_task('Exactly two pages.')
+        self.assertNotIn('Exactly two pages.', self.start()['prompt'])
+
+    @override_settings(TASK_REQUIREMENTS='contract')
+    def test_contract_mode_gives_the_document_to_requirements_tasks_only(self):
+        self.plan_task('Exactly two pages.', type='BACKEND')
+        self.assertNotIn('Exactly two pages.', self.start()['prompt'])
+        WorkerTaskResult.objects.all().delete()
+        Task.objects.filter(pk=self.task.pk).update(type='REQUIREMENTS', status='ASSIGNED')
+        self.assertIn('Exactly two pages.', self.start()['prompt'])
+
+    def test_documentation_runs_and_tasks_outside_a_plan_do_not_get_the_document(self):
+        project = self.plan_task('Exactly two pages.')
+        Task.objects.filter(pk=self.task.pk).update(docs_run=DocsRun.objects.create(project=project, kind='FULL'))
+        self.assertNotIn('Exactly two pages.', self.start()['prompt'])
+        WorkerTaskResult.objects.all().delete()
+        Task.objects.filter(pk=self.task.pk).update(docs_run=None, plan=None, status='ASSIGNED')
+        self.assertNotIn('Exactly two pages.', self.start()['prompt'])
+
+    def test_project_tasks_get_the_schedulers_default_answer_length(self):
+        Agent.objects.filter(pk=self.agent.pk).update(context_window=16384)
+        self.assertEqual(self.start()['options']['num_predict'], 1024)   # a task outside a project, as before
+        WorkerTaskResult.objects.all().delete()
+        Task.objects.filter(pk=self.task.pk).update(status='ASSIGNED')
+        self.plan_task('')
+        self.assertEqual(self.start()['options']['num_predict'], 2048)   # writes files: scheduler.DEFAULT_MAX_TOKENS
 
     def test_oversized_task_specific_context_does_not_reserve_execution(self):
         self.task.worker_context = 'x' * 30000

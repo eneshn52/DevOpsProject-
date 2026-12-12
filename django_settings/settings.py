@@ -90,6 +90,9 @@ OLLAMA_REQUEST_TIMEOUT = int(os.getenv('OLLAMA_REQUEST_TIMEOUT', '180'))
 # window requested from the master model for planning (0 = leave it to the model's own setting).
 PLANNER_REQUIREMENTS_CHARS = int(os.getenv('PLANNER_REQUIREMENTS_CHARS', '12000'))
 PLANNER_NUM_CTX = int(os.getenv('PLANNER_NUM_CTX', '16384'))
+# Which worker tasks receive the project's requirements document in their prompt (cut to fit the agent's
+# context window): 'all' plan tasks, only the 'contract' (REQUIREMENTS) tasks, or 'none'.
+TASK_REQUIREMENTS = os.getenv('TASK_REQUIREMENTS', 'all').strip().lower()
 AGENT_HEARTBEAT_INTERVAL = int(os.getenv('AGENT_HEARTBEAT_INTERVAL', '10'))
 AGENT_HEARTBEAT_TIMEOUT = int(os.getenv('AGENT_HEARTBEAT_TIMEOUT', '30'))
 

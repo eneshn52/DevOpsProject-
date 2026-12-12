@@ -191,6 +191,29 @@ def planning_requirements(project):
     return digest(project_sections(project)[1], limit)
 
 
+MIN_TASK_REQUIREMENTS_BYTES = 600  # less room than this is not worth a cut-off fragment
+
+
+def task_requirements(project, max_bytes):
+    """The requirements document for one worker's prompt, at most max_bytes bytes.
+
+    Whole when it fits; otherwise the start of every section (digest). '' when the project has no
+    document or there is too little room.
+    """
+    text = (project.requirements_text or '').strip()
+    if not text or max_bytes < MIN_TASK_REQUIREMENTS_BYTES:
+        return ''
+    if len(text.encode()) <= max_bytes:
+        return text
+    sections, chars = project_sections(project)[1], max_bytes
+    while chars >= MIN_TASK_REQUIREMENTS_BYTES // 3:
+        part = digest(sections, chars)
+        if len(part.encode()) <= max_bytes:  # letters outside ASCII take more than one byte
+            return part
+        chars = int(chars * .8)
+    return ''
+
+
 # --- View --------------------------------------------------------------------
 
 @endpoint('GET')

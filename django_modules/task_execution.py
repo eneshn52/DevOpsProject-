@@ -11,11 +11,13 @@ from django.views.decorators.csrf import csrf_exempt
 from .task_distribution import prerequisite_context, task_json
 from .agent_profiles import refresh_profile
 from .docs_generation import refresh_docs_task
+from .document_splitting import task_requirements
 from .models import Agent, Metric, Project, Task, TaskOutputConflict, TaskPlan, WorkerTaskResult
 from .task_results import (check_answer, check_resolver_answer, job_format,
                            needs_files, result_instructions, save_artifact)
 from .task_metrics import same_json, validate_measurement
 from .task_retry import after_failure, fail_execution, retry_note, retry_seed
+from .scheduler import DEFAULT_MAX_TOKENS
 from worker.code_review import valid as valid_review
 from django_modules.workspace_api import APIError, payload
 
@@ -114,6 +116,29 @@ def prompt_tokens(prompt):
     return -(-len(prompt.encode()) // PROMPT_BYTES_PER_TOKEN)
 
 
+REQUIREMENTS_HEADER = ('\nProject requirements document (follow it exactly; where it differs from your own '
+                       'assumptions, the document is right):\n')
+REQUIREMENTS_FOOTER = '\n(end of the requirements document)'
+REQUIREMENTS_SHORTENED = '\n(shortened to fit: the start of every section)'
+
+
+def requirements_part(task, max_bytes):
+    """The project's requirements document as a part of this task's prompt, or '' (settings.TASK_REQUIREMENTS).
+
+    Only tasks of a plan get it: benchmark tasks and the documentation tasks of FR-29 carry their own input.
+    """
+    mode = settings.TASK_REQUIREMENTS
+    if (mode not in ('all', 'contract') or not task.plan_id or not task.project_id or task.docs_run_id
+            or task.test_cases is not None or (mode == 'contract' and task.type != 'REQUIREMENTS')):
+        return ''
+    frame = len((REQUIREMENTS_HEADER + REQUIREMENTS_FOOTER + REQUIREMENTS_SHORTENED).encode())
+    text = task_requirements(task.project, max_bytes - frame)
+    if not text:
+        return ''
+    whole = text == (task.project.requirements_text or '').strip()
+    return REQUIREMENTS_HEADER + text + ('' if whole else REQUIREMENTS_SHORTENED) + REQUIREMENTS_FOOTER
+
+
 def job_json(execution):
     # Workers older than this change refuse a job unless prompt bytes + 256 <= 80% of context_window.
     # Report a window that passes that old check; the window the model really gets is options['num_ctx'].
@@ -177,19 +202,24 @@ def start(request, agent_id, task_id):
             prompt += '\nTask-specific context:\n' + task.worker_context
         if task.acceptance_criteria:
             prompt += '\nAcceptance criteria:\n' + '\n'.join(map(str, task.acceptance_criteria))
+        rest = ''
         prerequisite_outputs = prerequisite_context(task, exclude=source_task_ids)
         if prerequisite_outputs:
-            prompt += '\nDirect prerequisite outputs:\n' + prerequisite_outputs
-        prompt += retry_note(task)  # FR-23: a retry is told why the last attempt failed
+            rest += '\nDirect prerequisite outputs:\n' + prerequisite_outputs
+        rest += retry_note(task)  # FR-23: a retry is told why the last attempt failed
         if needs_files(task):
-            prompt += result_instructions(task)
+            rest += result_instructions(task)
         if task.test_cases is not None:
-            prompt += ('\nImplement solve(value) as pure Python using builtins. '
-                       + ('Return exactly one .py file in the required files array.' if needs_files(task)
-                          else 'Return only raw Python source without Markdown fences.'))
+            rest += ('\nImplement solve(value) as pure Python using builtins. '
+                     + ('Return exactly one .py file in the required files array.' if needs_files(task)
+                        else 'Return only raw Python source without Markdown fences.'))
         # The prompt, the answer and a margin must fit the window. Three bytes per token is a careful
         # estimate (the same one FR-3 uses); counting every byte as a token refused tasks that fit.
-        answer_tokens = min(task.max_tokens or 1024, context // 5)
+        # A project task writes whole files, so its default answer length is the scheduler's (FR-14).
+        answer_tokens = min(task.max_tokens or (DEFAULT_MAX_TOKENS if needs_files(task) else 1024), context // 5)
+        # FR-3: the requirements document goes to the worker, cut to the room this agent has left.
+        room = min(context - answer_tokens - 256 - prompt_tokens(prompt + rest), context // 2)
+        prompt += requirements_part(task, room * PROMPT_BYTES_PER_TOKEN) + rest
         if context < 512 or prompt_tokens(prompt) + answer_tokens + 256 > context:
             raise APIError('Task exceeds the configured context budget.', 409, 'CONTEXT_LIMIT')
         if task.attempts == 0:
