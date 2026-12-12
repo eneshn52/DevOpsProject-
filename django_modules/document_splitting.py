@@ -16,6 +16,8 @@ Tests: django_modules/test_document_splitting.py
 """
 import re
 
+from django.conf import settings
+
 from .models import Agent
 from .scheduler import CONTEXT_SAFETY, DEFAULT_MAX_TOKENS
 from .workspace_api import endpoint, project_record
@@ -23,7 +25,6 @@ from .workspace_api import endpoint, project_record
 CHARS_PER_TOKEN = 3            # a careful estimate: code and Turkish text use more tokens than English prose
 DEFAULT_CONTEXT_WINDOW = 8192  # used until an agent with a context window exists
 MIN_SECTION_TOKENS = 200       # never split finer than this, even for a tiny context window
-PLANNER_CHARS = 6000           # how much requirements text the planner's prompt carries
 
 HEADING = re.compile(r'^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$')
 SENTENCE_END = re.compile(r'(?<=[.!?])\s+')
@@ -179,15 +180,15 @@ def project_sections(project, now=None):
 
 
 def planning_requirements(project):
-    """The requirements text for the planner's prompt, at most PLANNER_CHARS characters.
+    """The requirements text for the planner's prompt, at most settings.PLANNER_REQUIREMENTS_CHARS characters.
 
-    A short document is passed whole, as before. A long one used to be cut after PLANNER_CHARS,
-    so the planner never saw its later parts; now every section contributes its start.
+    A document within the limit is passed whole. A longer one used to be cut at the limit, so the
+    planner never saw its later parts; now every section contributes its start.
     """
-    text = project.requirements_text
-    if len(text) <= PLANNER_CHARS:
+    text, limit = project.requirements_text, settings.PLANNER_REQUIREMENTS_CHARS
+    if len(text) <= limit:
         return text
-    return digest(project_sections(project)[1], PLANNER_CHARS)
+    return digest(project_sections(project)[1], limit)
 
 
 # --- View --------------------------------------------------------------------

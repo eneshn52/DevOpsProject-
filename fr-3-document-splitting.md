@@ -52,8 +52,11 @@ Example: an agent with a 4096-token window gives sections of at most 1228 tokens
 - **Task plans dialog.** Under the request box: "Requirements document: 6 sections, each within 1,228 tokens
   (smallest online agent: enes, 4,096-token context)". Hover it for the section list.
 - **Planner.** `planning_requirements(project)` replaces the old `requirements_text[:6000]`. A document of up to
-  6000 characters is passed whole, as before. A longer one is passed as the start of every section, with an equal
-  share each (short sections give their unused share to longer ones), still within 6000 characters.
+  12,000 characters (`PLANNER_REQUIREMENTS_CHARS`) is passed whole. A longer one is passed as the start of every
+  section, with an equal share each (short sections give their unused share to longer ones), still within the limit.
+- **Planner context window.** The planning request now asks Ollama for a 16,384-token context (`PLANNER_NUM_CTX`;
+  0 leaves it to the model). Before, the request did not say, so Ollama used the model's default and silently
+  dropped the start of a prompt that did not fit. Both values can be set as environment variables on the master.
 
 ## Not covered
 

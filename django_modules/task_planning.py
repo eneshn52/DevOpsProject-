@@ -156,7 +156,7 @@ def reserve_plan(project_id, identifier, request_text):
             raise APIError('Configure a master model in Settings before generating a plan.', 409, 'MASTER_NOT_CONFIGURED')
         plan = TaskPlan.objects.create(
             id=identifier, project=project, request_text=request_text,
-            # FR-3: a long document reaches the planner as the start of every section, not only its first 6000 characters.
+            # FR-3: a document over the limit reaches the planner as the start of every section, not only its first part.
             project_context={'name': project.name, 'requirements': planning_requirements(project),
                              'summary': project.spec_summary[:2000]},
             model_name=master.ai_model.ollama_name, agent_name=master.name,
@@ -190,7 +190,9 @@ def generate_plan(plan, endpoint_config):
         )},
         {'role': 'user', 'content': json.dumps({'project': plan.project_context, 'request': plan.request_text})},
     ]
-    answer = call_model(plan.model_name, endpoint_config, messages, response_format=PLAN_SCHEMA)
+    # FR-3: the requirements can be long; ask for a context window that holds them and the plan.
+    answer = call_model(plan.model_name, endpoint_config, messages, response_format=PLAN_SCHEMA,
+                        num_ctx=settings.PLANNER_NUM_CTX)
     try:
         value = json.loads(answer)
     except (ValueError, RecursionError):

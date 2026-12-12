@@ -121,11 +121,17 @@ def model_endpoint_url(url):
     return url
 
 
-def call_model(model_name, endpoint_config, messages, response_format=None):
-    """Call a saved Ollama endpoint with bounded output and optional structured JSON."""
+def call_model(model_name, endpoint_config, messages, response_format=None, num_ctx=None):
+    """Call a saved Ollama endpoint with bounded output and optional structured JSON.
+
+    num_ctx asks Ollama for that context window. Without it Ollama uses the model's default, which is
+    small, and silently drops the start of a prompt that does not fit.
+    """
     content = {'model': model_name, 'messages': messages, 'stream': False}
     if response_format is not None:
         content.update(format=response_format, options={'temperature': 0})
+    if num_ctx:
+        content.setdefault('options', {})['num_ctx'] = num_ctx
     body = json.dumps(content).encode()
     headers = {'Content-Type': 'application/json'}
     if endpoint_config['key']:

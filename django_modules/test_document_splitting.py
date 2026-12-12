@@ -2,10 +2,11 @@
 import re
 from datetime import timedelta
 
+from django.conf import settings
 from django.test import Client, SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 
-from .document_splitting import (CHARS_PER_TOKEN, DEFAULT_CONTEXT_WINDOW, MIN_SECTION_TOKENS, PLANNER_CHARS, digest,
+from .document_splitting import (CHARS_PER_TOKEN, DEFAULT_CONTEXT_WINDOW, MIN_SECTION_TOKENS, digest,
                                  estimate_tokens, planning_requirements, project_sections, section_limit,
                                  split_document, tokens_for_context)
 from .models import Agent, Project
@@ -187,14 +188,29 @@ class SectionLimitTests(TestCase):
     def test_long_requirements_reach_the_planner_as_every_section_not_only_the_start(self):
         chapters = [f'# Chapter {n}\n' + f'chapter{n} detail. ' * 150 for n in range(1, 9)]  # about 21000 characters
         project = Project.objects.create(name='Shop', requirements_text='\n\n'.join(chapters))
-        self.assertNotIn('# Chapter 8', project.requirements_text[:PLANNER_CHARS])  # what the planner used to get
+        # What the planner used to get: the first part only.
+        self.assertNotIn('# Chapter 8', project.requirements_text[:settings.PLANNER_REQUIREMENTS_CHARS])
         text = planning_requirements(project)
-        self.assertLessEqual(len(text), PLANNER_CHARS)
+        self.assertLessEqual(len(text), settings.PLANNER_REQUIREMENTS_CHARS)
         for n in range(1, 9):
             self.assertIn(f'# Chapter {n}', text)
             self.assertIn(f'chapter{n} detail.', text)
 
+    def test_a_document_within_the_limit_reaches_the_planner_whole(self):
+        """A specification of about 9000 characters (the size of the course's test document) is not shortened."""
+        document = '\n\n'.join(f'# Section {n}\n' + f'requirement {n} detail. ' * 50 for n in range(1, 9))
+        self.assertTrue(8500 < len(document) < settings.PLANNER_REQUIREMENTS_CHARS, len(document))
+        project = Project.objects.create(name='Library', requirements_text=document)
+        self.assertEqual(planning_requirements(project), document)
+
+    @override_settings(PLANNER_REQUIREMENTS_CHARS=6000)
+    def test_the_planner_limit_can_be_changed_in_settings(self):
+        document = '\n\n'.join(f'# Section {n}\n' + f'requirement {n} detail. ' * 50 for n in range(1, 9))
+        text = planning_requirements(Project.objects.create(name='Library', requirements_text=document))
+        self.assertLessEqual(len(text), 6000)
+        self.assertIn('# Section 8', text)
+
     def test_long_requirements_in_one_block_are_cut_as_before(self):
-        project = Project.objects.create(name='Shop', requirements_text='x' * (PLANNER_CHARS + 500))
-        self.assertEqual(planning_requirements(project), 'x' * PLANNER_CHARS)
+        project = Project.objects.create(name='Shop', requirements_text='x' * (settings.PLANNER_REQUIREMENTS_CHARS + 500))
+        self.assertEqual(planning_requirements(project), 'x' * settings.PLANNER_REQUIREMENTS_CHARS)
         self.assertEqual(CHARS_PER_TOKEN, 3)
