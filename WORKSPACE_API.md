@@ -33,6 +33,10 @@ All writes require Django CSRF protection. The frontend sends `X-CSRFToken` and 
 | `/api/projects/{id}/plans/{uuid}/integration/` | GET, POST | FR-20: read the latest integration (`null` if none), or merge the plan's completed task outputs into one project (`201` new, `200` same inputs as last time, `409 PLAN_INCOMPLETE`/`PLAN_NOT_READY`) |
 | `/api/projects/{id}/sections/` | GET | FR-3: the project's requirements document split into sections that fit the smallest active agent's context window, with the limit and the agent that sets it |
 | `/api/projects/{id}/repository/` | GET | FR-28: where the project's generated code is: branch, latest commit, files, the command to open the branch, and a web link when `GENERATED_REPO_URL` is set |
+| `/api/projects/{id}/plans/{planId}/check/` | POST | Final check: verify the whole project and create fix tasks (see `final-check-and-run.md`) |
+| `/api/projects/{id}/plans/{planId}/run/` | GET, POST | Is the plan's generated app running / start it on the master |
+| `/api/projects/{id}/plans/{planId}/run/stop/` | POST | Stop the generated app |
+| `/api/projects/{id}/plans/{planId}/run/tests/` | POST | Run the generated tests on the master |
 | `/api/projects/{id}/download/` | GET | FR-28: the project's branch as a `.zip` file; `404 NO_GENERATED_CODE` when there are no files. With `?plan={plan id}`: only that plan's integrated project and its documentation |
 | `/api/conversations/` | GET, POST | List/search chats or create with `projectId`, optional UUID `id` and `title` |
 | `/api/conversations/{uuid}/` | GET, PATCH, DELETE | Read messages, rename, soft-delete; PATCH `deleted: false` restores |

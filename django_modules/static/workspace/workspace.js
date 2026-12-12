@@ -642,6 +642,43 @@
     return section;
   }
 
+  const planTools = { planId: null, text: "", url: null };
+
+  /** Buttons that check and repair the whole project, start the generated app and run its tests on the master. */
+  function renderPlanTools(plan) {
+    if (planTools.planId !== plan.id) Object.assign(planTools, { planId: plan.id, text: "", url: null });
+    const box = node("div", "plan-tools"), actions = node("div", "plan-code-actions"), output = node("pre", "plan-tools-output"), link = node("a", "", "");
+    const show = /* Keep the last answer so that a re-render of the dialog does not lose it. */ (text, url) => {
+      Object.assign(planTools, { text, url: url || null });
+      output.textContent = text; output.hidden = !text;
+      link.hidden = !planTools.url; link.href = planTools.url || "#"; link.textContent = planTools.url ? `Open the running app: ${planTools.url}` : "";
+    };
+    link.target = "_blank"; link.rel = "noopener noreferrer";
+    const checkText = /* Describe one round of the final check. */ (data) => [data.message,
+      ...data.requeued.map((title) => `Queued again: ${title}`),
+      ...data.findings.map((item) => `${item.path}: ${item.problem}`),
+      ...data.created.map((task) => `New task ${task.key}: ${task.title}`),
+      data.tests ? `Tests: ${data.tests.message}` : "", data.round ? `Master review: ${data.review}` : ""].filter(Boolean).join("\n");
+    const runText = /* Describe the generated app's state. */ (data) => [data.message, data.command ? `Started with: ${data.command}` : "", data.log].filter(Boolean).join("\n");
+    const testText = /* Describe a test run. */ (data) => [data.message, data.output].filter(Boolean).join("\n");
+    for (const [label, path, format] of [["Check and fix", "check/", checkText], ["Run app", "run/", runText], ["Stop app", "run/stop/", runText], ["Run tests", "run/tests/", testText]]) {
+      const button = node("button", "button button-secondary", label);
+      button.type = "button";
+      button.onclick = async /* Ask the master and show its answer under the buttons. */ () => {
+        const projectId = plans.projectId; button.disabled = true; show(`${label}…`);
+        try {
+          const data = await apiRequest(`/api/projects/${projectId}/plans/${plan.id}/${path}`, { method: "POST", body: {} });
+          show(format(data), data.url);
+          if (path === "check/" && data.created.length + data.requeued.length && plans.selectedId === plan.id) $("refreshPlansBtn").click();
+        } catch (error) { show(error.message); }
+        button.disabled = false;
+      };
+      actions.append(button);
+    }
+    box.append(actions, link, output); show(planTools.text, planTools.url);
+    return box;
+  }
+
   /** Show the plan's FR-20 integration result and let the user merge completed task outputs. */
   function renderIntegration(plan, completed) {
     const section = node("div", "plan-integration"), result = plan.integration;
@@ -664,6 +701,7 @@
         actions.append(download); section.append(actions);
       }
     }
+    section.append(renderPlanTools(plan));
     if (ready) {
       const button = node("button", "button button-secondary", result ? "Integrate again" : "Integrate project");
       button.type = "button";

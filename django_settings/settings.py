@@ -182,6 +182,12 @@ TASK_MAX_ATTEMPTS = int(os.getenv('TASK_MAX_ATTEMPTS', '3'))
 # FR-18: local Git repo for generated code, one branch per project. Kept OUTSIDE this
 # repository (next to it by default). Set GENERATED_REPO_DIR="" to turn committing off.
 GENERATED_REPO_DIR = os.getenv('GENERATED_REPO_DIR', str(BASE_DIR.parent / 'generated-projects'))
+# Running a plan's generated app and tests on this computer ("Run app", "Run tests", and the tests step of
+# "Check and fix"). This runs code written by a model with this user's rights: for a development machine only.
+GENERATED_RUN = os.getenv('GENERATED_RUN', 'True').lower() in ('true', '1', 'yes')
+GENERATED_RUN_DIR = os.getenv('GENERATED_RUN_DIR', str(BASE_DIR.parent / 'generated-runs'))
+GENERATED_RUN_HOST = os.getenv('GENERATED_RUN_HOST', '127.0.0.1')  # 0.0.0.0 lets other computers open the app
+FINAL_CHECK_MAX_ROUNDS = int(os.getenv('FINAL_CHECK_MAX_ROUNDS', '3'))
 # FR-28: if that repository is also pushed to a Git host, its web address (for example
 # https://github.com/team/generated-projects). The page then links each project to its branch.
 GENERATED_REPO_URL = os.getenv('GENERATED_REPO_URL', '')
