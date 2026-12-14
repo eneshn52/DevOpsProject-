@@ -31,6 +31,7 @@ from django_modules import project_run
 from django_modules import agent_dashboard
 from django_modules import document_splitting
 from django_modules import project_download
+from django_modules import agent_registration
 
 urlpatterns = [
     path('api/agents/<int:agent_id>/tasks/<int:task_id>/test-result/', task_distribution.test_result),
@@ -66,6 +67,7 @@ urlpatterns = [
     path('api/connections/<uuid:connection_id>/', workspace_api.connection_detail, name='connection_detail'),
     path('api/agents/', workspace_api.agents, name='agents'),
     path('api/agents/comparison/', agent_dashboard.agent_comparison, name='agent_comparison'),
+    path('api/agents/register/', agent_registration.register, name='agent_register'),
     path('api/agents/<int:agent_id>/', workspace_api.agent_detail, name='agent_detail'),
     path('api/agents/<int:agent_id>/heartbeat/', task_execution.for_worker()(agent_heartbeat.heartbeat), name='agent_heartbeat'),
     path('api/agents/<int:agent_id>/heartbeat', task_execution.for_worker()(agent_heartbeat.heartbeat), name='agent_heartbeat_no_slash'),

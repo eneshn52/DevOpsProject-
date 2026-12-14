@@ -1,0 +1,15 @@
+{
+  "server_url": "http://100.71.173.78:8000",
+  "agent_name": "my-laptop",
+  "model": "qwen2.5-coder:7b",
+  "register": true,
+  "context_window": 16384,
+  "role": "GENERAL",
+  "machine": "",
+  "registration_token": "REPLACE_WITH_THE_MASTERS_REGISTRATION_TOKEN",
+  "shared_token": "REPLACE_WITH_RANDOM_SHARED_TOKEN",
+  "ollama_url": "http://127.0.0.1:11434",
+  "ollama_key": "",
+  "interval": 10,
+  "timeout": 5
+}

@@ -24,9 +24,9 @@ else:
     from measurement import begin_call, record_usage, measurement
 
 try:
-    from .worker import Workspace, WorkerError, ollama_problem, http_reason
+    from .worker import Workspace, WorkerError, ollama_problem, http_reason, register_worker
 except ImportError:
-    from worker import Workspace, WorkerError, ollama_problem, http_reason
+    from worker import Workspace, WorkerError, ollama_problem, http_reason, register_worker
 
 logger = logging.getLogger('worker.execute')
 
@@ -202,6 +202,11 @@ def deliver(workspace, agent_id, path):
 
 def run(config, outbox, once=False, sign_off=False):
     workspace = Workspace(config['server_url'], float(config['timeout']))
+    if config.get('register'):  # FR-4: tell the master who we are; from here on the model is the one stored there
+        if config.get('username'):
+            workspace.login(config['username'], config['password'])
+        registered = register_worker(workspace, config)
+        config = dict(config, agent_id=int(registered['id']), model='')
     workspace.worker_token = config['shared_token']
     if not config['agent_id'] or not isinstance(config['shared_token'], str) or not config['shared_token'] or config['shared_token'] == 'REPLACE_WITH_RANDOM_SHARED_TOKEN':
         raise WorkerError('FR-16 requires agent_id and shared_token (or FR16_WORKER_TOKEN).')
