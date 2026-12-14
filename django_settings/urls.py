@@ -19,6 +19,7 @@ from django.contrib import admin
 from django.urls import include, path
 from django_modules import views
 from django_modules import workspace_api
+from django_modules import document_upload
 from django_modules import task_planning
 from django_modules import agent_heartbeat
 from django_modules import task_distribution
@@ -43,6 +44,7 @@ urlpatterns = [
     path('api/chat', views.chat_api, name='chat_api_no_slash'),
     path('api/workspace/', workspace_api.workspace_detail, name='workspace'),
     path('api/workspace/import/', workspace_api.import_workspace, name='workspace_import'),
+    path('api/documents/extract/', document_upload.extract, name='document_extract'),
     path('api/projects/', workspace_api.projects, name='projects'),
     path('api/projects/<int:project_id>/', workspace_api.project_detail, name='project_detail'),
     path('api/projects/<int:project_id>/sections/', document_splitting.project_sections_view, name='project_sections'),

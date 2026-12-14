@@ -26,6 +26,7 @@ All writes require Django CSRF protection. The frontend sends `X-CSRFToken` and 
 | URL | Methods | Behavior |
 | --- | --- | --- |
 | `/api/workspace/` | GET | Configuration, projects, and the first chat page; optional `projectId` |
+| `/api/documents/extract/` | POST | FR-1: upload one requirements document as form field `file` (`.txt`, `.md` or `.pdf`, up to 5 MB). Answers with `text`, `name`, `kind`, `characters`, `pages` (PDF), `encoding` (text files) and `headingsMarked`. Nothing is stored; the page puts the text into the project's Requirements box |
 | `/api/projects/` | GET, POST | List active projects or create one |
 | `/api/projects/{id}/` | GET, PATCH, DELETE | Read/edit/archive; PATCH `archived: false` restores |
 | `/api/projects/{id}/plans/` | GET, POST | List plan history or generate a saved plan with UUID `id` and `request` |
