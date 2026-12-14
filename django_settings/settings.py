@@ -175,6 +175,8 @@ MAILERS = {
 # FR-16 execution settings; existing settings are preserved.
 import json
 FR16_WORKER_TOKENS = json.loads(os.getenv('FR16_WORKER_TOKENS', '{}'))
+# FR-4: a worker may register itself with this token instead of a staff login. Empty = staff login or local access only.
+WORKER_REGISTRATION_TOKEN = os.getenv('WORKER_REGISTRATION_TOKEN', '')
 FR16_TASK_TIMEOUT = int(os.getenv('FR16_TASK_TIMEOUT', '180'))
 # FR-23: how many times a task may be attempted in total before it stays FAILED.
 TASK_MAX_ATTEMPTS = int(os.getenv('TASK_MAX_ATTEMPTS', '3'))

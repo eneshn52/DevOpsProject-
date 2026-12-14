@@ -58,6 +58,7 @@ class Agent(models.Model):
     role = models.CharField(max_length=20, choices=ROLE_CHOICES, default='GENERAL')
     api_connection = models.ForeignKey('APIConnection', on_delete=models.SET_NULL, null=True, blank=True, related_name='agents')
     current_task = models.ForeignKey('Task', on_delete=models.SET_NULL, null=True, blank=True, related_name='reporting_agents', help_text="Task the worker reported in its latest heartbeat")
+    hardware = models.JSONField(default=dict, blank=True, help_text="FR-4: what the worker reported about its computer when it registered")
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['role'], condition=models.Q(role='MASTER'), name='workspace_single_master')]

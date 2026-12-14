@@ -66,7 +66,9 @@ kbd { font: 10px/1.4 var(--mono); color: var(--muted); white-space: nowrap; }
 .workspace-notice button { color: var(--accent); padding: 3px; white-space: nowrap; }
 .project-dialog { width: min(480px,calc(100% - 32px)); }
 .project-form { padding: 24px; }
-.project-form textarea { resize: vertical; min-height: 100px; max-height: 240px; width: 100%; background: var(--canvas); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px; font-size: 12px; margin-bottom: 22px; }
+.project-form input[type="file"] { height: auto; padding: 8px 10px; margin-bottom: 8px; }
+.project-form .field-hint { margin: 0 0 19px; }
+.project-form textarea { resize: vertical; min-height: 100px; max-height: 240px; width: 100%; background: var(--canvas); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px; font-size: 12px; margin-bottom: 17px; }
 .settings-form .checkbox-field { display: flex; align-items: center; gap: 8px; margin: 0 0 16px; color: var(--muted); }
 .settings-form .checkbox-field input { width: 14px; height: 14px; padding: 0; margin: 0; }
 .history-heading { margin: 19px 0 8px; }

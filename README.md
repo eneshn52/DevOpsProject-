@@ -61,9 +61,9 @@ Live agent monitoring (FR-7): The agent panel shows, for every specialist, wheth
 
 Docker runtime: A container image (Gunicorn, WhiteNoise) and a Docker Compose setup run Django together with PostgreSQL. Optional Ollama CPU/GPU overrides are included. See DOCKER.md.
 
-Tests: Automated tests cover the workspace API, access control, request replay, planning validation, concurrency, migrations and agent status. Run them with `python manage.py test`.
+Tests: Automated tests cover the workspace API, access control, request replay, planning validation, concurrency, migrations and agent status. Run them with `python -m pytest -q` (set `USE_SQLITE=1` to run without PostgreSQL).
 
 
-Worker registration and heartbeats (FR-4, FR-6), capability scoring and benchmarks (FR-8, FR-9), automatic task assignment (FR-14), distributed task execution, automated testing/review of generated code, and integration of the results are planned for the next sprints. The monitoring panel will show real data once heartbeats and assignment exist. 
+Worker registration (FR-4): a worker started with `--register` sends its name, model and hardware to `POST /api/agents/register/`; the master creates the specialist or updates it. The specialist form in Settings has a context-window field. Notes: `fr-4-worker-registration.md`. Heartbeats (FR-6), capability scoring and benchmarks (FR-8, FR-9), automatic task assignment (FR-14), distributed task execution (FR-16), automated testing and review of generated code (FR-21, FR-22) and integration of the results (FR-20) are built; the notes files in this folder describe them.
 
 
