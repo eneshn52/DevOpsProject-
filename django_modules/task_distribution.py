@@ -9,6 +9,7 @@ the chosen task for that agent. Answers:
 """
 from functools import wraps
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Count, Exists, F, OuterRef, Q
 from django.http import HttpResponse
@@ -116,7 +117,7 @@ def choose_task(agent, now, runner='execute'):
     # FR-23: a retry goes to an agent that has not failed the task, unless nobody else can take it.
     failed = retry_exclusions(tasks, candidates, now, scores, failed_agents([t.pk for t in tasks]))
     return pick_task_for(agent, tasks, candidates, now, scores=scores, queued=queued_counts(),
-                         failed=failed, weights=TASK_WEIGHTS)
+                         failed=failed, weights=TASK_WEIGHTS, wait_for_busy=settings.SCHEDULER_WAIT_FOR_BUSY_AGENTS)
 
 
 def supports_task(task, runner):

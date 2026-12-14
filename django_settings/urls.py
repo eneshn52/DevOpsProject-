@@ -25,7 +25,10 @@ from django_modules import task_distribution
 from django_modules import task_execution
 from django_modules import project_control
 from django_modules import docs_generation
+from django_modules import final_check
+from django_modules import project_run
 from django_modules import agent_dashboard
+from django_modules import document_splitting
 from django_modules import project_download
 
 urlpatterns = [
@@ -42,12 +45,17 @@ urlpatterns = [
     path('api/workspace/import/', workspace_api.import_workspace, name='workspace_import'),
     path('api/projects/', workspace_api.projects, name='projects'),
     path('api/projects/<int:project_id>/', workspace_api.project_detail, name='project_detail'),
+    path('api/projects/<int:project_id>/sections/', document_splitting.project_sections_view, name='project_sections'),
     path('api/projects/<int:project_id>/repository/', project_download.project_repository, name='project_repository'),
     path('api/projects/<int:project_id>/download/', project_download.project_download, name='project_download'),
     path('api/projects/<int:project_id>/plans/', task_planning.project_plans, name='project_plans'),
     path('api/projects/<int:project_id>/plans/<uuid:plan_id>/', task_planning.plan_detail, name='plan_detail'),
     path('api/projects/<int:project_id>/plans/<uuid:plan_id>/integration/', task_planning.plan_integration, name='plan_integration'),
     path('api/projects/<int:project_id>/plans/<uuid:plan_id>/docs/', docs_generation.plan_docs_view, name='plan_docs'),
+    path('api/projects/<int:project_id>/plans/<uuid:plan_id>/check/', final_check.plan_check, name='plan_check'),
+    path('api/projects/<int:project_id>/plans/<uuid:plan_id>/run/', project_run.plan_run, name='plan_run'),
+    path('api/projects/<int:project_id>/plans/<uuid:plan_id>/run/stop/', project_run.plan_run_stop, name='plan_run_stop'),
+    path('api/projects/<int:project_id>/plans/<uuid:plan_id>/run/tests/', project_run.plan_run_tests, name='plan_run_tests'),
     path('api/projects/<int:project_id>/run/', project_control.project_run, name='project_run'),
     path('api/projects/<int:project_id>/docs/', docs_generation.project_docs, name='project_docs'),
     path('api/conversations/', workspace_api.conversations, name='conversations'),

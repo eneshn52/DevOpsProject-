@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from .chat_service import call_model
 from .integration import integrate_plan, integration_json, latest_integration
+from .document_splitting import planning_requirements
 from .models import Project, Task, TaskDependency, TaskPlan
 from .workspace_api import APIError, endpoint, master_record, payload, project_record, text, uuid_value
 
@@ -155,7 +156,8 @@ def reserve_plan(project_id, identifier, request_text):
             raise APIError('Configure a master model in Settings before generating a plan.', 409, 'MASTER_NOT_CONFIGURED')
         plan = TaskPlan.objects.create(
             id=identifier, project=project, request_text=request_text,
-            project_context={'name': project.name, 'requirements': project.requirements_text[:6000],
+            # FR-3: a document over the limit reaches the planner as the start of every section, not only its first part.
+            project_context={'name': project.name, 'requirements': planning_requirements(project),
                              'summary': project.spec_summary[:2000]},
             model_name=master.ai_model.ollama_name, agent_name=master.name,
         )
@@ -178,7 +180,8 @@ def generate_plan(plan, endpoint_config):
             'For each task, set workerContext to only extra facts that worker needs beyond its instructions; '
             'use an empty string when no extra context is needed. Do not copy the full project context, unrelated '
             'requirements, or other tasks into workerContext. Direct prerequisite outputs are provided separately '
-            'at execution time. '
+            'at execution time. Each worker also receives the project requirements document, so in the instructions '
+            'name the sections and requirement IDs the task implements instead of restating them. '
             'Classify each task by its work: REQUIREMENTS for requirements/contracts, DATABASE for schemas/SQL, '
             'BACKEND for server logic/APIs, FRONTEND for UI, TESTING for tests, REVIEW for code review, '
             'INTEGRATION for integration/deployment, DOCUMENTATION for documentation, GENERAL otherwise. '
@@ -188,7 +191,9 @@ def generate_plan(plan, endpoint_config):
         )},
         {'role': 'user', 'content': json.dumps({'project': plan.project_context, 'request': plan.request_text})},
     ]
-    answer = call_model(plan.model_name, endpoint_config, messages, response_format=PLAN_SCHEMA)
+    # FR-3: the requirements can be long; ask for a context window that holds them and the plan.
+    answer = call_model(plan.model_name, endpoint_config, messages, response_format=PLAN_SCHEMA,
+                        num_ctx=settings.PLANNER_NUM_CTX)
     try:
         value = json.loads(answer)
     except (ValueError, RecursionError):

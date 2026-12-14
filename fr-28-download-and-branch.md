@@ -17,6 +17,7 @@ Code: `django_modules/project_download.py`. Tests: `django_modules/test_project_
 |---|---|
 | `GET /api/projects/{id}/repository/` | `available`, `branch`, `commit`, `committedAt`, `message`, `fileCount`, `files`, `integrated`, `repositoryPath`, `checkoutCommand`, `url`, `downloadUrl`, `downloadName`. When there is nothing to show: `available: false` and a `reason`. |
 | `GET /api/projects/{id}/download/` | The branch's latest commit as `<branch name>.zip` (`application/zip`). `404 NO_GENERATED_CODE` with the reason when there is nothing to download. |
+| `GET /api/projects/{id}/download/?plan={plan id}` | Only that plan's result: the files of its latest completed integration (FR-20) and the documentation pages written for it (FR-29), as `<branch name>-plan-<id>.zip`. A project has one branch for all of its plans, so the plain download holds every plan's files; this one does not. `404` when the plan is not in the project or is not integrated yet. The Task plans dialog offers it as "Download this plan (.zip)" in the Integration section. |
 
 Both follow the usual workspace access rule (staff session, or local access) and also work for archived projects.
 

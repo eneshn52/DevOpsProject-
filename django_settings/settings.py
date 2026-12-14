@@ -86,6 +86,16 @@ WORKSPACE_ALLOW_LOCAL_ACCESS = os.getenv('WORKSPACE_ALLOW_LOCAL_ACCESS', 'True')
 OLLAMA_DEFAULT_URL = os.getenv('OLLAMA_DEFAULT_URL', 'http://localhost:11434').rstrip('/')
 OLLAMA_LOOPBACK_HOST = os.getenv('OLLAMA_LOOPBACK_HOST', '')
 OLLAMA_REQUEST_TIMEOUT = int(os.getenv('OLLAMA_REQUEST_TIMEOUT', '180'))
+# FR-3: how many characters of the requirements document the planner's prompt carries, and the context
+# window requested from the master model for planning (0 = leave it to the model's own setting).
+PLANNER_REQUIREMENTS_CHARS = int(os.getenv('PLANNER_REQUIREMENTS_CHARS', '12000'))
+PLANNER_NUM_CTX = int(os.getenv('PLANNER_NUM_CTX', '16384'))
+# Which worker tasks receive the project's requirements document in their prompt (cut to fit the agent's
+# context window): 'all' plan tasks, only the 'contract' (REQUIREMENTS) tasks, or 'none'.
+TASK_REQUIREMENTS = os.getenv('TASK_REQUIREMENTS', 'all').strip().lower()
+# FR-14: False (default) = a ready task goes to the best agent that is free now. True = a busy agent still
+# competes with 10 points off per task it holds, so tasks can wait for a much better agent.
+SCHEDULER_WAIT_FOR_BUSY_AGENTS = os.getenv('SCHEDULER_WAIT_FOR_BUSY_AGENTS', 'False').lower() in ('true', '1', 'yes')
 AGENT_HEARTBEAT_INTERVAL = int(os.getenv('AGENT_HEARTBEAT_INTERVAL', '10'))
 AGENT_HEARTBEAT_TIMEOUT = int(os.getenv('AGENT_HEARTBEAT_TIMEOUT', '30'))
 
@@ -172,6 +182,12 @@ TASK_MAX_ATTEMPTS = int(os.getenv('TASK_MAX_ATTEMPTS', '3'))
 # FR-18: local Git repo for generated code, one branch per project. Kept OUTSIDE this
 # repository (next to it by default). Set GENERATED_REPO_DIR="" to turn committing off.
 GENERATED_REPO_DIR = os.getenv('GENERATED_REPO_DIR', str(BASE_DIR.parent / 'generated-projects'))
+# Running a plan's generated app and tests on this computer ("Run app", "Run tests", and the tests step of
+# "Check and fix"). This runs code written by a model with this user's rights: for a development machine only.
+GENERATED_RUN = os.getenv('GENERATED_RUN', 'True').lower() in ('true', '1', 'yes')
+GENERATED_RUN_DIR = os.getenv('GENERATED_RUN_DIR', str(BASE_DIR.parent / 'generated-runs'))
+GENERATED_RUN_HOST = os.getenv('GENERATED_RUN_HOST', '127.0.0.1')  # 0.0.0.0 lets other computers open the app
+FINAL_CHECK_MAX_ROUNDS = int(os.getenv('FINAL_CHECK_MAX_ROUNDS', '3'))
 # FR-28: if that repository is also pushed to a Git host, its web address (for example
 # https://github.com/team/generated-projects). The page then links each project to its branch.
 GENERATED_REPO_URL = os.getenv('GENERATED_REPO_URL', '')

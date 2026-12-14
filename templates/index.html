@@ -132,7 +132,8 @@
       <form class="settings-form" id="planForm">
         <label for="planRequest">What should this project accomplish?</label>
         <textarea id="planRequest" rows="3" maxlength="8000" required placeholder="Describe a feature or project to break into tasks..."></textarea>
-        <p class="field-hint">The master uses this request and saved project requirements. Tasks are saved for review; execution is not connected yet.</p>
+        <p class="field-hint">The master uses this request and saved project requirements. Saved tasks are handed to connected workers automatically.</p>
+        <p class="field-hint" id="requirementSections" hidden></p>
         <div class="plan-actions"><button class="button button-primary" id="generatePlanBtn" type="submit">Generate task plan</button><span id="planGenerationStatus" role="status"></span></div>
       </form>
       <div class="plan-history settings-form"><label for="planPicker">Saved plan history</label><div class="plan-history-controls"><select id="planPicker"><option value="">No saved plans</option></select><button class="button button-secondary" id="refreshPlansBtn" type="button">Refresh</button><button class="button button-secondary" id="morePlansBtn" type="button" hidden>Load more</button></div></div>

@@ -424,6 +424,19 @@
     sequence: 0, pollTimer: null, submission: null, sending: false, view: "tasks", runSequence: 0, runStatus: null };
   const RUN_LABELS = { PLANNING: "Planning", IN_PROGRESS: "Running", PAUSED: "Paused", COMPLETED: "Completed", FAILED: "Failed", CANCELLED: "Cancelled" };
 
+  /** FR-3: say how the project's requirements document is split so that every section fits the smallest agent. */
+  async function loadRequirementSections() {
+    const projectId = plans.projectId, line = $("requirementSections");
+    line.hidden = true; line.title = "";
+    const data = await apiRequest(`/api/projects/${projectId}/sections/`);
+    if (plans.projectId !== projectId || !data.sections.length) return;
+    const count = `${data.sections.length} ${data.sections.length === 1 ? "section" : "sections"}`;
+    const basis = data.limit.agent ? `smallest ${data.limit.basis} agent: ${data.limit.agent}, ${data.limit.contextWindow.toLocaleString()}-token context` : `default ${data.limit.contextWindow.toLocaleString()}-token context, no agent has one yet`;
+    line.textContent = `Requirements document: ${count}, each within ${data.limit.tokens.toLocaleString()} tokens (${basis}).`;
+    line.title = data.sections.map(/* One line per section for the tooltip. */ (section) => `${section.index}. ${section.title} · ${section.tokens.toLocaleString()} tokens`).join("\n");
+    line.hidden = false;
+  }
+
   /** FR-30: load the project's run state (status, task counts, audit log) into the plans dialog. */
   async function loadProjectRun() {
     const projectId = plans.projectId, sequence = ++plans.runSequence;
@@ -591,6 +604,7 @@
     if (data.message) section.append(node("small", "", `Latest commit: ${data.message}`));
     const actions = node("div", "plan-code-actions"), download = node("a", "button button-secondary", "Download .zip");
     download.href = data.downloadUrl; download.download = data.downloadName;
+    download.title = "Everything on this project's branch, from all of its plans";
     actions.append(download);
     if (data.url) {
       const link = node("a", "button button-secondary", "Open Git branch");
@@ -628,6 +642,43 @@
     return section;
   }
 
+  const planTools = { planId: null, text: "", url: null };
+
+  /** Buttons that check and repair the whole project, start the generated app and run its tests on the master. */
+  function renderPlanTools(plan) {
+    if (planTools.planId !== plan.id) Object.assign(planTools, { planId: plan.id, text: "", url: null });
+    const box = node("div", "plan-tools"), actions = node("div", "plan-code-actions"), output = node("pre", "plan-tools-output"), link = node("a", "", "");
+    const show = /* Keep the last answer so that a re-render of the dialog does not lose it. */ (text, url) => {
+      Object.assign(planTools, { text, url: url || null });
+      output.textContent = text; output.hidden = !text;
+      link.hidden = !planTools.url; link.href = planTools.url || "#"; link.textContent = planTools.url ? `Open the running app: ${planTools.url}` : "";
+    };
+    link.target = "_blank"; link.rel = "noopener noreferrer";
+    const checkText = /* Describe one round of the final check. */ (data) => [data.message,
+      ...data.requeued.map((title) => `Queued again: ${title}`),
+      ...data.findings.map((item) => `${item.source === "master" ? "[master] " : item.source === "check" ? "[check] " : ""}${item.path}: ${item.problem}`),
+      ...data.created.map((task) => `New task ${task.key}: ${task.title}`),
+      data.tests ? `Tests: ${data.tests.message}` : "", data.round ? `Master review: ${data.review}` : ""].filter(Boolean).join("\n");
+    const runText = /* Describe the generated app's state. */ (data) => [data.message, data.command ? `Started with: ${data.command}` : "", data.log].filter(Boolean).join("\n");
+    const testText = /* Describe a test run. */ (data) => [data.message, data.output].filter(Boolean).join("\n");
+    for (const [label, path, format] of [["Check and fix", "check/", checkText], ["Run app", "run/", runText], ["Stop app", "run/stop/", runText], ["Run tests", "run/tests/", testText]]) {
+      const button = node("button", "button button-secondary", label);
+      button.type = "button";
+      button.onclick = async /* Ask the master and show its answer under the buttons. */ () => {
+        const projectId = plans.projectId; button.disabled = true; show(`${label}…`);
+        try {
+          const data = await apiRequest(`/api/projects/${projectId}/plans/${plan.id}/${path}`, { method: "POST", body: {} });
+          show(format(data), data.url);
+          if (path === "check/" && data.created.length + data.requeued.length && plans.selectedId === plan.id) $("refreshPlansBtn").click();
+        } catch (error) { show(error.message); }
+        button.disabled = false;
+      };
+      actions.append(button);
+    }
+    box.append(actions, link, output); show(planTools.text, planTools.url);
+    return box;
+  }
+
   /** Show the plan's FR-20 integration result and let the user merge completed task outputs. */
   function renderIntegration(plan, completed) {
     const section = node("div", "plan-integration"), result = plan.integration;
@@ -643,7 +694,14 @@
         if (commands.length) section.append(node("small", "", `${label}: ${commands.join(" && ")}`));
       }
       if (result.warnings.length) section.append(node("small", "", result.warnings.join(" ")));
+      if (result.status === "COMPLETED" && result.commit) {
+        // One project has one branch for all of its plans; this is only what this plan produced.
+        const actions = node("div", "plan-code-actions"), download = node("a", "button button-secondary", "Download this plan (.zip)");
+        download.href = `/api/projects/${plans.projectId}/download/?plan=${encodeURIComponent(plan.id)}`; download.download = "";
+        actions.append(download); section.append(actions);
+      }
     }
+    section.append(renderPlanTools(plan));
     if (ready) {
       const button = node("button", "button button-secondary", result ? "Integrate again" : "Integrate project");
       button.type = "button";
@@ -948,6 +1006,7 @@
     $("planProjectName").textContent = project?.name || "Current project";
     openDialog("plansDialog"); syncPlanControls();
     loadProjectRun().catch(showPlanError);
+    loadRequirementSections().catch(showPlanError);
     try { await loadPlanHistory(); } catch (error) { showPlanError(error); }
   };
   $("planPicker").onchange = async /* Load the selected saved plan and its dependency details. */ () => {

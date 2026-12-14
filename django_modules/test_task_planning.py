@@ -174,7 +174,7 @@ class TaskPlanningTests(TestCase):
         """Send bounded project context and the saved master configuration to Ollama."""
         other = Project.objects.create(name='Private other project', requirements_text='Unrelated secret context')
         self.assertIsNotNone(other.pk)
-        self.project.requirements_text = 'r' * 10000
+        self.project.requirements_text = 'r' * 20000
         self.project.spec_summary = 's' * 6000
         self.project.save()
         with patch('django_modules.chat_service.urllib.request.urlopen', return_value=ollama_plan(example_plan())) as call:
@@ -186,11 +186,19 @@ class TaskPlanningTests(TestCase):
         self.assertEqual(content['model'], 'planner-test:3b')
         self.assertEqual(content['format'], PLAN_SCHEMA)
         context = json.loads(content['messages'][1]['content'])
-        self.assertEqual(len(context['project']['requirements']), 6000)
+        self.assertEqual(len(context['project']['requirements']), 12000)
+        self.assertEqual(content['options'], {'temperature': 0, 'num_ctx': 16384})
         self.assertEqual(len(context['project']['summary']), 2000)
         self.assertNotIn('Unrelated secret context', json.dumps(content))
         self.assertNotIn('planner-secret', json.dumps(content))
         self.assertFalse(content['stream'])
+
+
+    @override_settings(PLANNER_NUM_CTX=0)
+    def test_planner_context_window_can_be_left_to_the_model(self):
+        with patch('django_modules.chat_service.urllib.request.urlopen', return_value=ollama_plan(example_plan())) as call:
+            self.assertEqual(self.post().status_code, 201)
+        self.assertEqual(json.loads(call.call_args.args[0].data)['options'], {'temperature': 0})
 
     def test_request_replay_does_not_generate_duplicate_tasks(self):
         """Replay the same ID and content even if the master is later removed."""

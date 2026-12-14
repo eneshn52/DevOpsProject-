@@ -85,10 +85,12 @@ def merge_outputs(outputs, edges):
     outputs: [(task_id, task_key, [{'path', 'content'}, ...]), ...]
     Returns (files, conflicts, overrides):
       files      {path: {'content': str, 'task': task_key, 'taskId': task_id}}
-      conflicts  [{'path', 'tasks': [key, key]}]  independent tasks wrote different content
+      conflicts  [{'path', 'tasks': [key, key]}]  independent tasks wrote different content, and no later
+                 task that depends on both of them has rewritten the file
       overrides  [{'path', 'from': key, 'to': key}] a dependent task replaced a prerequisite's file
     """
     files, conflicts, overrides = {}, [], []
+    involved = []  # for each conflict, the ids of the two tasks, in the same order as `conflicts`
     for task_id, task_key, items in outputs:
         before = ancestors(task_id, edges)
         for item in items:
@@ -99,8 +101,13 @@ def merge_outputs(outputs, edges):
             elif owner['taskId'] in before:
                 overrides.append({'path': path, 'from': owner['task'], 'to': task_key})
                 files[path] = {'content': content, 'task': task_key, 'taskId': task_id}
+                # FR-24: a task that depends on both sides of a conflict and rewrites the file has settled it.
+                settled = [index for index, row in enumerate(conflicts) if row['path'] == path and involved[index] <= before]
+                for index in reversed(settled):
+                    del conflicts[index], involved[index]
             else:
                 conflicts.append({'path': path, 'tasks': [owner['task'], task_key]})
+                involved.append({owner['taskId'], task_id})
     return files, conflicts, overrides
 
 

@@ -8,6 +8,12 @@ reads that repository; it never changes it, so it needs no lock and no new table
                                        the command to open the branch, and a web link if the
                                        repository is also published (GENERATED_REPO_URL)
   GET /api/projects/{id}/download/     the branch's latest commit as <branch-name>.zip
+  GET /api/projects/{id}/download/?plan={plan id}
+                                       only that plan's integrated project (FR-20) and the documentation
+                                       the agents wrote for it (FR-29)
+
+A project has one branch, and every plan generated in the project commits to it. The first form is
+therefore everything the project ever produced; the second is one plan's result on its own.
 
 "Open its Git branch": the repository is a folder on the master's computer, so there is no web
 page for it unless the team publishes it. The API therefore always returns the folder and a ready
@@ -15,21 +21,25 @@ page for it unless the team publishes it. The API therefore always returns the f
 
 Tests: django_modules/test_project_download.py
 """
+import io
 import re
 import shutil
 import subprocess
+import uuid
+import zipfile
 from pathlib import Path
 
 from django.conf import settings
 from django.http import HttpResponse
 
-from .models import ProjectIntegration
+from .models import CodeArtifact, DocsRun, ProjectIntegration, TaskPlan
 from .workspace_api import APIError, endpoint, project_record
 
 # The branch name is stored on the project and can be edited through the API, so it is checked
 # before it goes anywhere near a git command: "project/" + letters, digits, "-" and "_" only.
 BRANCH_PATTERN = re.compile(r'project/[A-Za-z0-9][A-Za-z0-9_-]*')
 MAX_LISTED_FILES = 2000
+COMMIT_PATTERN = re.compile(r'[0-9a-f]{7,64}')
 
 
 # --- Pure functions ----------------------------------------------------------
@@ -121,6 +131,48 @@ def zip_archive(repo_dir, branch, commit):
     return data
 
 
+# --- One plan ------------------------------------------------------------------
+
+def plan_entries(project, plan_id):
+    """(plan, integration, {path: commit}) for one plan of the project, or raise APIError 404 saying why not.
+
+    The files are those of the plan's latest completed integration, each at the integration's commit,
+    plus the pages of the documentation run that followed it, each at the commit that added it. A file
+    another plan wrote later to the same path therefore does not leak in.
+    """
+    try:
+        plan = TaskPlan.objects.filter(pk=uuid.UUID(str(plan_id)), project=project).first()
+    except ValueError:
+        plan = None
+    if plan is None:
+        raise APIError('This project has no such plan.', 404, 'PLAN_NOT_FOUND')
+    integration = (ProjectIntegration.objects.filter(plan=plan, status='COMPLETED')
+                   .exclude(commit='').order_by('-created_at', '-pk').first())
+    if integration is None or not COMMIT_PATTERN.fullmatch(integration.commit):
+        raise APIError('This plan has not been integrated yet.', 404, 'NO_GENERATED_CODE')
+    entries = {row['path']: integration.commit for row in integration.files if row.get('path')}
+    docs = DocsRun.objects.filter(integration=integration).order_by('-created_at', '-pk').first()
+    if docs is not None:
+        for artifact in CodeArtifact.objects.filter(task__docs_run=docs).order_by('attempt', 'pk'):
+            commit = str(artifact.files.get('commit') or '')
+            if COMMIT_PATTERN.fullmatch(commit):
+                for item in artifact.files.get('files', []):
+                    entries[item['path']] = commit
+    return plan, integration, entries
+
+
+def plan_archive(repo_dir, branch, entries):
+    """.zip bytes of the given files, each read at its own commit, inside one folder named after the branch."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
+        for path, commit in sorted(entries.items()):
+            data = run_git(repo_dir, 'cat-file', 'blob', f'{commit}:{path}')
+            if data is None:
+                raise APIError(f'{path} is missing from the generated-projects repository.', 500, 'ARCHIVE_FAILED')
+            archive.writestr(f'{folder_name(branch)}/{path}', data)
+    return buffer.getvalue()
+
+
 # --- Views -------------------------------------------------------------------
 
 @endpoint('GET')
@@ -131,9 +183,20 @@ def project_repository(request, project_id):
 
 @endpoint('GET')
 def project_download(request, project_id):
-    """GET /api/projects/{id}/download/ -> the project's branch as a .zip file (404 if there is no code)."""
-    repo_dir, branch, commit = locate(project_record(project_id, active=False))
-    response = HttpResponse(zip_archive(repo_dir, branch, commit), content_type='application/zip')
-    response['Content-Disposition'] = f'attachment; filename="{folder_name(branch)}.zip"'
+    """GET /api/projects/{id}/download/ -> the project's branch as a .zip file (404 if there is no code).
+
+    With ?plan={plan id}: only that plan's integrated project and its documentation.
+    """
+    project = project_record(project_id, active=False)
+    repo_dir, branch, commit = locate(project)
+    plan_id = request.GET.get('plan')
+    if plan_id:
+        plan, integration, entries = plan_entries(project, plan_id)
+        data, commit = plan_archive(repo_dir, branch, entries), integration.commit
+        name = f'{folder_name(branch)}-plan-{str(plan.pk)[:8]}.zip'
+    else:
+        data, name = zip_archive(repo_dir, branch, commit), f'{folder_name(branch)}.zip'
+    response = HttpResponse(data, content_type='application/zip')
+    response['Content-Disposition'] = f'attachment; filename="{name}"'
     response['X-Git-Commit'] = commit
     return response
