@@ -31,8 +31,8 @@ FR-16'nın üç adımı HTTP ile görev alma, yerel modelde yürütme ve sonucu 
 
 - NFR-03: UTF-8 byte üst sınırı ve şablon payıyla muhafazakâr %80 girdi bütçesi kontrolü. Tam tokenizer entegrasyonu değildir.
 - NFR-05: görev deadline'ı ve model isteği timeout'u. Varsayılan 180 saniye; FR16_TASK_TIMEOUT ile ayarlanır.
-- NFR-06: worker standart Python kütüphanesini kullanır; platforma özgü shell komutu çalıştırmaz. Windows/Linux'ta ayrıca cihaz testi gerekir.
-- NFR-07: kayıtlı worker tek config ve tek başlangıç komutuyla çalışır. FR-4 registration bu değişiklikte yeniden yapılmadı.
+- NFR-06: worker standart Python kütüphanesini kullanır; shell üzerinden komut çalıştırmaz. Tek istisna FR-4 kaydıdır: donanımı okumak için varsa `nvidia-smi`, macOS'ta `sysctl` doğrudan (shell'siz) çağrılır; bulunamazsa o bilgi boş bırakılır. Windows/Linux'ta ayrıca cihaz testi gerekir.
+- NFR-07: kayıtlı worker tek config ve tek başlangıç komutuyla çalışır. FR-4: `--register` (veya config'te `"register": true`) ile worker adını, modelini ve donanımını master'a kendisi kaydeder; ayrıntı için `fr-4-worker-registration.md` ve `worker/register.config.example.json`.
 - NFR-08 ve NFR-09: görev/prompt/yanıt/hata, model adı, yerel model digest'i ve generation seçenekleri kaydedilir.
 - NFR-11: agent'a özgü ortak token kullanılır. Master görev paketi HMAC ile imzalanır; worker imza yanlışsa modeli çağırmaz. Worker HTTP dinleyicisi açmaz. Özel ağ varsayımı korunur.
 

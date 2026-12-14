@@ -151,6 +151,7 @@ def agent_json(agent, live=None):
             'lastHeartbeat': agent.last_heartbeat.isoformat() if agent.last_heartbeat else None,
             'currentTask': now['currentTask'], 'queueLength': now['queueLength'],  # FR-7
             'lastResponse': now['lastResponse'],
+            'hardware': agent.hardware or {},  # FR-4
             'profile': profile_json(agent), 'collapsed': True}
 
 
@@ -350,7 +351,8 @@ def save_agent(agent, data, master=False):
     if api_id is not None and not isinstance(api_id, str):
         raise APIError('Choose a valid API connection.')
     connection = APIConnection.objects.get(pk=uuid_value(api_id)) if api_id else None
-    if not master and not connection:
+    # FR-4: a specialist that registered itself has no connection; the form may leave it that way.
+    if not master and not connection and (agent._state.adding or agent.api_connection_id):
         raise APIError('Choose an API connection for this specialist.')
     role = 'MASTER' if master else text(data, 'role', agent.role or 'GENERAL', 20)
     if not master and role not in SPECIALIST_ROLES:

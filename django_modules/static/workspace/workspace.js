@@ -1451,10 +1451,27 @@
     caption.htmlFor = id;
     const field = node(options.select ? "select" : "input");
     field.id = id; field.name = name;
-    if (!options.select) { field.type = options.type || "text"; field.maxLength = options.type === "password" ? 4096 : name === "url" ? 500 : 100; field.placeholder = options.placeholder || ""; }
+    if (!options.select) {
+      field.type = options.type || "text"; field.placeholder = options.placeholder || "";
+      if (options.type === "number") { field.min = options.min ?? 1; field.max = options.max ?? 1048576; field.step = 1; field.inputMode = "numeric"; }
+      else field.maxLength = options.type === "password" ? 4096 : name === "url" ? 500 : 100;
+    }
     field.required = Boolean(options.required);
     if (name === "key") field.autocomplete = "off";
     field.value = value || ""; form.append(caption, field); return field;
+  }
+  /** FR-4: describe the computer a worker reported when it registered; empty when it reported nothing. */
+  function hardwareText(hardware) {
+    if (!hardware) return "";
+    const parts = [hardware.os, hardware.cpu && hardware.cpuCount ? `${hardware.cpu} (${hardware.cpuCount} threads)` : hardware.cpu];
+    if (hardware.ramGb) parts.push(`${hardware.ramGb} GB RAM`);
+    if (hardware.gpu) parts.push(hardware.vramGb ? `${hardware.gpu} (${hardware.vramGb} GB)` : hardware.gpu);
+    return parts.filter(Boolean).join(" · ");
+  }
+  /** FR-4: one line with a specialist's context window and reported hardware for the settings list. */
+  function specialistSummary(record) {
+    const window = record.contextWindow ? `${Number(record.contextWindow).toLocaleString("en-US")}-token window` : "No context window: receives no tasks";
+    return [window, hardwareText(record.hardware)].filter(Boolean).join(" · ");
   }
   /** Render editable endpoint or specialist records and their save actions. */
   function renderRecords(kind) {
@@ -1467,6 +1484,7 @@
       if (collapsed) {
         const summary = node("div", "record-summary"), details = node("div");
         details.append(node("strong", "", record.name || (isApi ? "Unnamed connection" : "Unnamed specialist")), node("small", "", (isApi ? record.url : record.modelName) || "Needs setup"));
+        if (!isApi) details.append(node("small", "", specialistSummary(record)));
         const edit = node("button", "icon-button"), remove = node("button", "icon-button");
         edit.append(icon("pencil")); remove.append(icon("trash"));
         edit.setAttribute("aria-label", `Edit ${record.name || (isApi ? "connection" : "specialist")}`);
@@ -1486,12 +1504,16 @@
           }
         } else {
           addField(form, "Model identifier", "modelName", record.modelName, { required: true, placeholder: "qwen2.5-coder:7b" });
-          const connection = addField(form, "API connection", "apiId", record.apiId, { select: true, required: true });
+          // FR-4: a specialist that registered itself has no connection and may stay without one.
+          const connection = addField(form, "API connection", "apiId", record.apiId, { select: true, required: Boolean(record.isDraft || record.apiId) });
           connectionOptions(connection, record.apiId);
+          addField(form, "Context window (tokens)", "contextWindow", record.contextWindow, { type: "number", required: true, min: 1024, placeholder: "16384" });
+          form.append(node("p", "field-hint", "The number of tokens the worker's model is run with. An agent without it receives no tasks."));
           const role = addField(form, "Specialty", "role", record.role, { select: true });
           for (const [value, label] of Object.entries(roleNames)) role.append(new Option(label, value));
           role.value = record.role || "GENERAL";
-          if (!state.apis.length) form.append(node("p", "field-hint", "Add an API connection in the API connections tab first."));
+          if (!state.apis.length && (record.isDraft || record.apiId)) form.append(node("p", "field-hint", "Add an API connection in the API connections tab first."));
+          if (hardwareText(record.hardware)) form.append(node("p", "field-hint", `Hardware reported by the worker: ${hardwareText(record.hardware)}`));
         }
         // Preserve partially edited records when another card is opened or added.
         const preserveDraft = /* Keep unsaved form edits in memory when cards are redrawn. */ () => { Object.assign(record, Object.fromEntries(new FormData(form))); if (isApi) record.clearKey = Boolean(form.elements.clearKey?.checked); };
@@ -1503,6 +1525,8 @@
         form.onsubmit = async /* Validate and save this endpoint or specialist through the API. */ (event) => {
           event.preventDefault(); const data = Object.fromEntries(new FormData(form));
           if (!data.name.trim() || (!isApi && !data.modelName.trim())) { toast("Complete the required fields."); return; }
+          const contextWindow = isApi ? null : Number(data.contextWindow);
+          if (!isApi && (!Number.isInteger(contextWindow) || contextWindow < 1024 || contextWindow > 1048576)) { toast("Enter the context window as a whole number of tokens (1,024 or more)."); return; }
           if (isApi) {
             try { const url = new URL(data.url); if (!["http:", "https:"].includes(url.protocol)) throw new Error("Invalid scheme"); }
             catch { toast("Enter a valid HTTP or HTTPS endpoint URL."); return; }
@@ -1510,7 +1534,7 @@
           save.disabled = true;
           try {
             const body = isApi ? { name: data.name.trim(), url: data.url.trim(), key: data.key || "", clearKey: Boolean(form.elements.clearKey?.checked) }
-              : { name: data.name.trim(), modelName: data.modelName.trim(), apiId: data.apiId, role: data.role };
+              : { name: data.name.trim(), modelName: data.modelName.trim(), apiId: data.apiId, role: data.role, contextWindow };
             const base = isApi ? "/api/connections/" : "/api/agents/";
             const saved = await apiRequest(record.isDraft ? base : `${base}${record.id}/`, { method: record.isDraft ? "POST" : "PATCH", body });
             Object.assign(record, saved, { isDraft: false, collapsed: true, key: "", clearKey: false });
@@ -1545,7 +1569,7 @@
     if (kind === "models" && state.models.length >= MAX_MODELS) return;
     state[kind].push(kind === "apis"
       ? { id: uid(), name: "", url: "", key: "", collapsed: false, isDraft: true }
-      : { id: uid(), name: "", apiId: "", modelName: "", role: "GENERAL", collapsed: false, isDraft: true });
+      : { id: uid(), name: "", apiId: "", modelName: "", role: "GENERAL", contextWindow: "", collapsed: false, isDraft: true });
     saveState(); renderRecords(kind); renderAgents();
   }
   $("addApiBtn").onclick = /* Create and focus a new endpoint configuration draft. */ () => { addRecord("apis"); $("apiList").lastElementChild.querySelector("input")?.focus(); };
