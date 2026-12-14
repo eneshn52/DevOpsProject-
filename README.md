@@ -57,7 +57,7 @@ Task decomposition (FR-11, FR-12): The master turns a project request into 1-20 
 
 Task classification (FR-13): The master selects a validated task type; Django assigns and stores the corresponding `coding`, `reasoning`, `context`, and `speed` weights. Saved plans and worker assignments expose `capabilityWeights`, and the FR-14 scheduler uses these stored weights. Migration 0008 backfills existing tasks without changing their legacy scalar `weights`, statuses, or dependencies. See [classification policy](WORKSPACE_API.md#task-classification-fr-13).
 
-Live agent monitoring (FR-7): The agent panel shows, for every agent, its status (Idle / Busy / Offline), the task it is working on, its queue length (tasks assigned but not started), the last response time and the last heartbeat. The UI polls `GET /api/agents/status/` every 2 seconds, only while the panel is visible. Tests: `django_modules/test_agent_status.py`.
+Live agent monitoring (FR-7): The agent panel shows, for every specialist, whether it is online, the task it is working on, its queue length (tasks handed to it and not started yet) and its last response (how long ago, how long the task took, and whether it failed). The last heartbeat is in the tooltip of the status. The page polls `GET /api/agents/` every 2 seconds, only while the panel is visible. Module: `django_modules/agent_status.py`. Tests: `django_modules/test_agent_status.py`. Notes: `fr-7-agent-status.md`.
 
 Docker runtime: A container image (Gunicorn, WhiteNoise) and a Docker Compose setup run Django together with PostgreSQL. Optional Ollama CPU/GPU overrides are included. See DOCKER.md.
 
