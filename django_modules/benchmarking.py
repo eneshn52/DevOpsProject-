@@ -60,7 +60,8 @@ def _cases(context_window):
 def start_benchmark(agent):
     """Create and assign a complete suite atomically. The worker must already be online and idle."""
     with transaction.atomic():
-        agent = Agent.objects.select_for_update().select_related('ai_model').get(pk=agent.pk)
+        # Lock only the agent row: PostgreSQL refuses FOR UPDATE on the optional ai_model join.
+        agent = Agent.objects.select_for_update(of=('self',)).select_related('ai_model').get(pk=agent.pk)
         if agent.role == 'MASTER':
             raise ValueError('Choose a specialist worker, not the master agent.')
         if not agent.ai_model:
@@ -110,7 +111,7 @@ def _passed(case, output):
 
 def record_case_result(task, execution):
     """Record one worker response and atomically finalize scores only after the whole suite passes."""
-    case = (BenchmarkCase.objects.select_for_update().select_related('run', 'run__agent')
+    case = (BenchmarkCase.objects.select_for_update(of=('self',)).select_related('run', 'run__agent')
             .filter(task=task).first())
     if case is None or case.run.status != 'RUNNING' or case.completed_at:
         return
