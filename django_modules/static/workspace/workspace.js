@@ -677,8 +677,10 @@
     const checkText = /* Describe one round of the final check. */ (data) => [data.message,
       ...data.requeued.map((title) => `Queued again: ${title}`),
       ...data.findings.map((item) => `${item.source === "master" ? "[master] " : item.source === "check" ? "[check] " : ""}${item.path}: ${item.problem}`),
+      ...(data.repairs || []).map((item) => item.accepted ? `Repaired by the master (${item.key}): ${item.path}${item.changes ? `. ${item.changes}` : ""}` : `Master repair not used for ${item.path}: ${item.reason}`),
       ...data.created.map((task) => `New task ${task.key}: ${task.title}`),
-      data.tests ? `Tests: ${data.tests.message}` : "", data.round ? `Master review: ${data.review}` : ""].filter(Boolean).join("\n");
+      data.tests ? `Tests: ${data.tests.message}` : "", data.testsAfterRepair ? `Tests with the master's repairs: ${data.testsAfterRepair.message}` : "",
+      data.round ? `Master review: ${data.review}` : ""].filter(Boolean).join("\n");
     const runText = /* Describe the generated app's state. */ (data) => [data.message, data.command ? `Started with: ${data.command}` : "", data.log].filter(Boolean).join("\n");
     const testText = /* Describe a test run. */ (data) => [data.message, data.output].filter(Boolean).join("\n");
     for (const [label, path, format] of [["Check and fix", "check/", checkText], ["Run app", "run/", runText], ["Stop app", "run/stop/", runText], ["Run tests", "run/tests/", testText]]) {
@@ -689,7 +691,7 @@
         try {
           const data = await apiRequest(`/api/projects/${projectId}/plans/${plan.id}/${path}`, { method: "POST", body: {} });
           show(format(data), data.url);
-          if (path === "check/" && data.created.length + data.requeued.length && plans.selectedId === plan.id) $("refreshPlansBtn").click();
+          if (path === "check/" && data.created.length + data.requeued.length + (data.repairs || []).filter((item) => item.accepted).length && plans.selectedId === plan.id) $("refreshPlansBtn").click();
         } catch (error) { show(error.message); }
         button.disabled = false;
       };

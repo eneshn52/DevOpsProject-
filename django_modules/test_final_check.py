@@ -56,7 +56,7 @@ class PureFunctionTests(SimpleTestCase):
         self.assertEqual(clean_review('[1]', contents), ([], []))
 
 
-@override_settings(WORKSPACE_ALLOW_LOCAL_ACCESS=True, GENERATED_RUN=False, FINAL_CHECK_MAX_ROUNDS=2)
+@override_settings(WORKSPACE_ALLOW_LOCAL_ACCESS=True, GENERATED_RUN=False, FINAL_CHECK_MAX_ROUNDS=2, MASTER_REPAIR='off')
 class FinalCheckTests(TestCase):
     def setUp(self):
         self.project = Project.objects.create(name='Library', requirements_text=REQUIREMENTS)

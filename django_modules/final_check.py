@@ -10,11 +10,16 @@ was still reported as done. One press of "Check and fix" does this, in order:
   1. Tasks that failed for good are put back in the queue. The check stops there; run it again
      when they have finished.
   2. Fixed checks, no model involved: files named in the requirements document that nobody
-     produced, Python files that do not compile, pages that call addresses the backend lacks.
+     produced, Python files that do not compile, pages that call addresses the backend lacks, and
+     names that do not match across files (cross_file_checks.py: imports, element ids, functions
+     called from pages, JSON field names).
   3. The generated tests are run on the master (project_run.run_tests), when that is allowed.
   4. The master model reads the requirements, the code files and the results of 2 and 3, and
      lists what is wrong, per file.
-  5. Every file with a problem gets a "fix" task, every missing file a "create" task. They are
+  5. The master model repairs small problems itself (master_repair.py): it rewrites the one file,
+     and the repair is kept only if the fixed checks, and the tests when they passed before, are
+     satisfied afterwards. A repair is stored as a completed task of the plan (key FIX<round>-M<n>).
+  6. Every other file with a problem gets a "fix" task, every missing file a "create" task. They are
      ordinary tasks of the same plan (keys FIX<round>-<n>): a fix task depends on the task that
      wrote the file, so the worker receives the current file and the integration takes its answer
      as the newer version. When they complete, the plan is integrated again by itself.
@@ -32,7 +37,9 @@ import re
 from django.conf import settings
 from django.db import transaction
 
+from . import master_repair
 from .chat_service import call_model
+from .cross_file_checks import cross_file_problems
 from .integration import latest_artifacts, merge_outputs, plan_order, plan_tasks
 from .models import Project, Task, TaskDependency, TaskPlan
 from .result_format import ResultError, clean_path
@@ -48,7 +55,7 @@ NOT_SOURCE = ('.db', '.sqlite', '.sqlite3', '.log', '.zip')
 PATH_PATTERN = re.compile(r'(?<![\w/.-])((?:backend|frontend|tests|docs)/[A-Za-z0-9_./-]*[A-Za-z0-9_]\.[A-Za-z0-9]+)')
 ROUTE_PATTERN = re.compile(r'''@\w+\.(?:route|get|post|put|delete|patch)\(\s*["']([^"']+)["']''')
 CALL_PATTERN = re.compile(r'''fetch\(\s*[`"'](/[^`"'?$\s]*)''')
-FIX_KEY = re.compile(r'FIX(\d+)-\d+')
+FIX_KEY = re.compile(r'FIX(\d+)-M?\d+')
 
 REVIEW_SCHEMA = {
     'type': 'object', 'additionalProperties': False, 'required': ['problems', 'missing'],
@@ -128,6 +135,11 @@ def route_problems(contents):
     return problems
 
 
+def fixed_checks(contents):
+    """Every check that needs no model, as [(path, problem)]. The same list is used to accept or refuse a repair."""
+    return syntax_problems(contents) + route_problems(contents) + cross_file_problems(contents)
+
+
 def review_files(contents, budget=REVIEW_FILE_CHARS):
     """{path: text} of the code files for the review, each cut so that all fit the budget."""
     code = {path: text for path, text in sorted(contents.items()) if path.startswith(CODE_FOLDERS)}
@@ -197,14 +209,64 @@ def next_round(plan):
     return max(rounds, default=0) + 1
 
 
-def create_tasks(plan, round_no, problems, missing, files, tasks):
-    """Save one task per file. problems: {path: [text]}, missing: {path: purpose}. Returns the new tasks."""
-    contracts = [task.pk for task in tasks if task.type == 'REQUIREMENTS' and task.status == 'COMPLETED']
-    # Every task that wrote a path: a fix that depends on all of them also settles a conflict between them (FR-24).
+def path_writers(tasks):
+    """{path: ids of every task that wrote it}. A fix that depends on all of them also settles a conflict (FR-24)."""
     writers = {}
     for task_id, artifact in latest_artifacts(tasks).items():
         for item in artifact.files.get('files', []):
             writers.setdefault(item['path'], set()).add(task_id)
+    return writers
+
+
+def repair_candidates(problems, sources, contents):
+    """Paths the master may try to repair itself this round, in the order the problems were found."""
+    mode = settings.MASTER_REPAIR
+    if mode not in ('checks', 'all'):
+        return []
+    chosen = [path for path in problems
+              if (mode == 'all' or 'check' in sources[path]) and master_repair.can_repair(path, contents)]
+    return chosen[:max(0, settings.MASTER_REPAIR_MAX)]
+
+
+def master_repairs(plan, problems, sources, contents, tests_before, run_tests):
+    """Let the master model repair what it may. Returns ({path: (new text, changes)}, [report rows], tests after).
+
+    Each repair is checked against the files as they are after the repairs accepted before it. When the
+    generated tests passed before and fail with the repairs, all repairs of this round are dropped.
+    """
+    accepted, report, current = {}, [], dict(contents)
+    master = master_record()
+    if not master or not master.ai_model:  # nobody to ask: everything goes to the workers, as before
+        return accepted, report, None
+    for path in repair_candidates(problems, sources, contents):
+        targeted = [text for text, source in zip(problems[path], sources[path]) if source == 'check']
+        new, changes, error = master_repair.ask_repair(plan, path, problems[path], current)
+        reason = error or master_repair.repair_verdict(path, new, current, fixed_checks, targeted)
+        if reason:
+            # tried: the model answered and its repair was refused; False when it could not be asked at all
+            report.append({'path': path, 'accepted': False, 'tried': error is None, 'reason': reason, 'changes': ''})
+            continue
+        accepted[path] = (new, changes)
+        current[path] = new
+        report.append({'path': path, 'accepted': True, 'tried': True, 'reason': '', 'changes': changes})
+    tests_after = None
+    if accepted and run_tests is not None and tests_before and tests_before.get('ran') and tests_before.get('passed'):
+        try:
+            tests_after = run_tests(plan, current)
+        except APIError:
+            tests_after = None
+        if tests_after and tests_after['ran'] and not tests_after['passed']:
+            for row in report:
+                if row['accepted']:
+                    row.update(accepted=False, reason='the generated tests passed before the repairs and failed with them')
+            accepted = {}
+    return accepted, report, tests_after
+
+
+def create_tasks(plan, round_no, problems, missing, files, tasks):
+    """Save one task per file. problems: {path: [text]}, missing: {path: purpose}. Returns the new tasks."""
+    contracts = [task.pk for task in tasks if task.type == 'REQUIREMENTS' and task.status == 'COMPLETED']
+    writers = path_writers(tasks)
     created = []
     with transaction.atomic():
         for number, path in enumerate([*problems, *missing], start=1):
@@ -243,7 +305,8 @@ def run_check(plan, run_tests=None):
     if plan.tasks.filter(status__in=ACTIVE).exists():
         raise APIError('Tasks of this plan are still waiting or running. Check again when they have finished.',
                        409, 'PLAN_BUSY')
-    result = {'round': None, 'requeued': [], 'findings': [], 'created': [], 'tests': None, 'review': 'not run'}
+    result = {'round': None, 'requeued': [], 'findings': [], 'repairs': [], 'created': [], 'tests': None,
+              'review': 'not run'}
     failed = list(plan.tasks.filter(status='FAILED').order_by('pk'))
     if failed:
         Task.objects.filter(pk__in=[task.pk for task in failed], status='FAILED').update(status='PENDING', assigned_agent=None)
@@ -264,7 +327,7 @@ def run_check(plan, run_tests=None):
 
     missing = {path: 'It is named in the requirements document.'
                for path in expected_paths(project.requirements_text) if path not in contents}
-    found = [(path, text, 'check') for path, text in syntax_problems(contents) + route_problems(contents)]
+    found = [(path, text, 'check') for path, text in fixed_checks(contents)]
     test_output = ''
     if run_tests is not None:
         try:
@@ -281,19 +344,44 @@ def run_check(plan, run_tests=None):
     for path, purpose in reviewed_missing:
         missing.setdefault(path, purpose)
 
-    problems = {}
+    problems, sources = {}, {}
     for path, text, source in found[:MAX_PROBLEMS + 4]:
         problems.setdefault(path, [])
+        sources.setdefault(path, [])
         if text not in problems[path]:
             problems[path].append(text)
+            sources[path].append(source)
         result['findings'].append({'path': path, 'problem': text, 'source': source})
     missing = dict(list(missing.items())[:MAX_MISSING])
     result['findings'] += [{'path': path, 'problem': f'The file is missing. {purpose}'.strip(), 'source': 'check'}
                            for path, purpose in missing.items()]
-    created = create_tasks(plan, round_no, problems, missing, files, tasks) if problems or missing else []
+
+    repaired, result['repairs'], tests_after = master_repairs(plan, problems, sources, contents, result['tests'], run_tests)
+    writers = path_writers(tasks)
+    with transaction.atomic():  # the plan is integrated again only after every new task of this round exists
+        for number, path in enumerate(repaired, start=1):
+            new, changes = repaired[path]
+            task = master_repair.save_repair(plan, round_no, number, path, new, changes, problems[path], files, writers,
+                                             type_for(path))
+            next(row for row in result['repairs'] if row['path'] == path)['key'] = task.plan_key
+        for row in result['repairs']:
+            if not row['accepted'] and row['tried']:  # the worker is told what was tried, so it does not repeat it
+                problems[row['path']] = problems[row['path']] + [f"(The master's own repair was refused: {row['reason']}.)"]
+        left = {path: texts for path, texts in problems.items() if path not in repaired}
+        created = create_tasks(plan, round_no, left, missing, files, tasks) if left or missing else []
+    if tests_after is not None:
+        result['testsAfterRepair'] = {'passed': tests_after['passed'], 'message': tests_after['message']}
     result['created'] = [{'key': task.plan_key, 'title': task.title} for task in created]
-    result['message'] = (f'Round {round_no}: {len(created)} task(s) were handed to the workers. The plan is integrated '
-                         'again when they finish.' if created else 'No problems were found.')
+    parts = []
+    if repaired:
+        parts.append(f'the master repaired {len(repaired)} file(s) itself')
+    if created:
+        parts.append(f'{len(created)} task(s) were handed to the workers')
+    if not parts:
+        result['message'] = 'No problems were found.'
+    else:
+        result['message'] = (f'Round {round_no}: {" and ".join(parts)}. The plan is integrated again '
+                             f'{"when they finish" if created else "now"}.')
     return result
 
 

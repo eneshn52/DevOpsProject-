@@ -101,9 +101,12 @@ def plan_dir(plan):
     return Path(settings.GENERATED_RUN_DIR) / str(plan.pk)
 
 
-def export(plan, name):
-    """Write the plan's merged files to <plan folder>/<name>/ (replacing it). Returns (folder, contents)."""
-    contents = merged_contents(plan)
+def export(plan, name, contents=None):
+    """Write the plan's merged files to <plan folder>/<name>/ (replacing it). Returns (folder, contents).
+
+    contents: write these files instead of the merged ones (the final check tries a repair before it is stored).
+    """
+    contents = merged_contents(plan) if contents is None else contents
     if not contents:
         raise APIError('This plan has no generated files yet.', 409, 'NO_GENERATED_CODE')
     folder = plan_dir(plan) / name
@@ -228,10 +231,13 @@ def start(plan, request=None):
     return status(plan, request)
 
 
-def run_tests(plan):
-    """Run the generated tests in a fresh copy of the files. Returns what happened, never raises for a failing test."""
+def run_tests(plan, contents=None):
+    """Run the generated tests in a fresh copy of the files. Returns what happened, never raises for a failing test.
+
+    contents: test these files instead of the plan's merged ones.
+    """
     enabled()
-    folder, contents = export(plan, 'tests-run')
+    folder, contents = export(plan, 'tests-run' if contents is None else 'tests-try', contents)
     if not any(path.startswith('tests/') and path.endswith('.py') for path in contents):
         return {'ran': False, 'passed': False, 'output': '', 'missingModule': None, 'message': 'The project has no tests.'}
     command = [sys.executable, '-m', 'pytest', 'tests', '-q', '-x', '-p', 'no:cacheprovider']
