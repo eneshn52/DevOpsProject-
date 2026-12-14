@@ -14,11 +14,11 @@ The intended workflow is:
 User request
   -> Master creates a plan                    IMPLEMENTED
   -> Django validates and saves tasks         IMPLEMENTED
-  -> Router selects suitable specialists      PARTIAL (FR-14 task assignment)
-  -> Scheduler releases runnable tasks        PARTIAL (workers claim runnable assigned tasks)
-  -> Remote agents produce artifacts          PARTIAL (FR-16 task output returned)
-  -> Tests, review, and integration            PARTIAL (FR-20 merges task outputs into one project)
-  -> Completed project and final report       FUTURE
+  -> Router selects suitable specialists      IMPLEMENTED (FR-13, FR-14; manual override FR-15)
+  -> Scheduler releases runnable tasks        IMPLEMENTED (FR-12, FR-19; workers pull their tasks)
+  -> Remote agents produce artifacts          IMPLEMENTED (FR-16, FR-18)
+  -> Tests, review, and integration            IMPLEMENTED (FR-20 to FR-24; Check and fix)
+  -> Completed project and its documentation  IMPLEMENTED (FR-28 download, FR-29 documentation)
 ```
 
 ## Implemented and usable
@@ -27,7 +27,7 @@ User request
 | --- | --- |
 | Workspace interface | Original Codex/Antigravity-inspired layout with sidebar, conversation area, agent panel, dark/light themes, responsive layouts, keyboard shortcuts, settings, and labelled dialogs. Uses Django templates, native JavaScript, and CSS. |
 | Project records | Create/select projects in the UI; store names, requirements, summaries, and branch metadata. Project archive/restore is available through the API. |
-| PostgreSQL persistence | Projects, conversations, messages, endpoint configurations, agents, chat requests, plans, tasks, and dependencies are stored on the server. Schema migrations through 0006 were applied during implementation. |
+| PostgreSQL persistence | Projects, conversations, messages, endpoint configurations, agents, chat requests, plans, tasks, and dependencies are stored on the server. The schema is at migration 0018. |
 | Conversation history | Saved messages and replies, conversation search, paginated history, deletion and restoration, and reload persistence. |
 | Master configuration | Explicitly select the master model and an API connection, or use the default local Ollama endpoint. No automatic selection of a master when none is configured. |
 | Specialist configuration | Save up to five specialists with model, role, machine label, API reference, and optional context-window setting. This stores configuration; it does not verify availability. |
@@ -38,7 +38,7 @@ User request
 | Task requirements | Each planned task stores its specialization, instructions, task-specific worker context, required capabilities, expected output, acceptance criteria, and prerequisite task references. |
 | Task dependencies (FR-12) | The master records direct prerequisites in `dependsOn`. Django rejects invalid graphs and saves tasks and dependency edges atomically. Saved dependencies survive reload/replay. Assignment admits a dependent task only after every prerequisite is `COMPLETED`, allowing independent branches in parallel. |
 | Worker context (FR-17) | The worker prompt includes only its task details, task-specific context, and outputs from its directly declared completed prerequisites; the full project context and unrelated task outputs are excluded. |
-| Access and validation | Shared workspace APIs enforce input validation and CSRF for writes. Local loopback access is permitted by configuration; remote browser access requires a Django staff session. This is separate from future worker authentication. |
+| Access and validation | Shared workspace APIs enforce input validation and CSRF for writes. Local loopback access is permitted by configuration; remote browser access requires a Django staff session. Workers authenticate separately, with a token per agent (FR-16). |
 | Browser-data migration | Explicit import of older browser-local chats and settings, with duplicate-import protection. Old browser data remains until import succeeds. Browser storage now holds appearance/selection preferences and the import retry ID. |
 | Administration and documentation | Django admin, API documentation, design specification, and brief explanations on Python functions and JavaScript functions/callbacks. Generated plan tasks and dependencies are protected from manual admin edits. |
 | Docker runtime | Application image with Gunicorn, WhiteNoise/static assets, non-root execution, startup migrations, and readiness checking. Compose runs Django/PostgreSQL with the existing data volume. Windows startup/configuration script and optional Ollama CPU/NVIDIA override files are provided; the default host-Ollama setup was executed and verified. See `DOCKER.md`. |

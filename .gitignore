@@ -36,4 +36,9 @@ worker/config.json
 
 __pycache__/
 
-README.md
+# Database backups hold password hashes
+sqlite_data_backup.json
+
+# Worker files that hold tokens or unsent results
+worker/config.local.json
+worker/*.fr16-outbox.json

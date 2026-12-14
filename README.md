@@ -27,7 +27,7 @@ This project is a web-based software system based on a Distributed Multi-Agent A
 
 The main goal of this platform is to build a system of AI agents capable of analyzing long software requirements entered by a user (e.g., "Develop an online library management system") and transforming them into a fully functional web application.
 
-The target architecture uses a Master Agent to decompose requirements, evaluate available specialists, and propose task assignments. Saved task decomposition is implemented. Capability evaluation, automatic assignment, and distributed execution remain planned work; see the status document above for the current boundary.
+The target architecture uses a Master Agent to decompose requirements, evaluate available specialists, and propose task assignments. Saved task decomposition is implemented. Capability evaluation, automatic assignment and distributed execution are implemented as well; see the status document above and the notes files in this folder.
 
  Technologies Used
 
