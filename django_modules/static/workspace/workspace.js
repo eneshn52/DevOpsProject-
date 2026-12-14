@@ -773,6 +773,35 @@
     section.append(states);
   }
 
+  function renderTaskMetrics(taskId) {
+    const panel = node("details", "task-metrics");
+    panel.id = `task-metrics-${taskId}`;
+    const body = node("div");
+    body.setAttribute("aria-live", "polite");
+    panel.append(node("summary", "", "Task metrics"), body);
+    const duration = ms => ms == null ? "Unknown duration" : `${ms} ms`;
+    const outcome = passed => passed == null ? "No verdict" : passed ? "Passed" : "Failed";
+    panel.ontoggle = async () => {
+      if (!panel.open) return;
+      body.textContent = "Loading metrics...";
+      try {
+        const data = await apiRequest(`/api/tasks/${taskId}/metrics/`);
+        if (!data.attempts.length) {
+          body.textContent = "No attempts yet";
+          return;
+        }
+        body.replaceChildren(node("p", "", `${outcome(data.passed)} | Attempts: ${data.attempts.length} | ${duration(data.duration_ms)} | Total tokens: ${data.total_tokens ?? "unknown"}`));
+        for (const row of data.attempts) {
+          body.append(node("h4", "", `Attempt ${row.attempt} | ${outcome(row.success)}`),
+            node("p", "", `Agent: ${row.agent_name ?? "unknown"} | Model: ${row.model ?? "unknown"} | ${duration(row.duration_ms)} | Tokens: ${row.prompt_tokens ?? "unknown"} prompt, ${row.completion_tokens ?? "unknown"} output`));
+        }
+      } catch (error) {
+        body.textContent = error.message;
+      }
+    };
+    return panel;
+  }
+
   function planTaskLabel(task) {
     return task.blocked && task.status === "PENDING" ? `Blocked by ${task.blockedBy.join(", ")}` : task.status;
   }
@@ -1044,7 +1073,7 @@
     const contentScrollTop = content.scrollTop;
     const previousGraph = content.querySelector(".task-graph-scroll");
     const graphScrollLeft = previousGraph?.scrollLeft || 0;
-    const openTaskIds = [...content.querySelectorAll(".plan-task[open]")].map((details) => details.id);
+    const openTaskIds = [...content.querySelectorAll(".plan-task[open], .task-metrics[open]")].map((details) => details.id);
     plans.selected = plan; plans.selectedId = plan?.id || null;
     $("planResult").replaceChildren(); $("planError").hidden = true;
     renderProjectProgress(plans.progress);
@@ -1085,7 +1114,7 @@
         details.append(node("p", "", task.instructions));
         if (task.workerContext) details.append(node("h4", "", "Task-specific worker context"), node("p", "", task.workerContext));
         details.append(node("h4", "", "Dependencies"), node("p", "", task.dependsOn.length ? task.dependsOn.join(", ") : "None — can start when execution is available."));
-        details.append(renderTaskAssignment(plans.projectId, task, details));
+        details.append(renderTaskAssignment(plans.projectId, task, details), renderTaskMetrics(task.id));
         details.append(node("h4", "", "Required capabilities"), node("p", "", task.requiredCapabilities.join(", ")));
         if (task.capabilityWeights) details.append(node("h4", "", "Capability weights"), node("p", "", Object.entries(task.capabilityWeights).map(/* Format each stored capability weight as a percentage. */ ([name, weight]) => `${name}: ${Math.round(weight * 100)}%`).join(", ")));
         details.append(node("h4", "", "Expected output"), node("p", "", task.expectedOutput));

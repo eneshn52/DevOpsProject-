@@ -20,7 +20,7 @@ from django.urls import include, path
 from django_modules import views
 from django_modules import workspace_api
 from django_modules import document_upload
-from django_modules import task_planning
+from django_modules import task_metrics, task_planning
 from django_modules import agent_heartbeat
 from django_modules import task_distribution
 from django_modules import task_execution
@@ -52,6 +52,7 @@ urlpatterns = [
     path('api/projects/<int:project_id>/sections/', document_splitting.project_sections_view, name='project_sections'),
     path('api/projects/<int:project_id>/repository/', project_download.project_repository, name='project_repository'),
     path('api/projects/<int:project_id>/download/', project_download.project_download, name='project_download'),
+    path('api/tasks/<int:task_id>/metrics/', task_metrics.metrics_view, name='task_metrics'),
     path('api/projects/<int:project_id>/plans/', task_planning.project_plans, name='project_plans'),
     path('api/projects/<int:project_id>/plans/<uuid:plan_id>/', task_planning.plan_detail, name='plan_detail'),
     path('api/projects/<int:project_id>/plans/<uuid:plan_id>/integration/', task_planning.plan_integration, name='plan_integration'),

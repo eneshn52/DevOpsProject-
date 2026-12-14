@@ -38,3 +38,16 @@ Older workers can still deliver or replay results. Accepted legacy leased durati
 A standalone worker can disappear after a claim without submitting evidence. If any numbered claim lacks execution evidence, the reader returns null for attribution, retries, duration and tokens. Final task status remains usable. Measurements also remain null before the first execution. The reader makes no historical writes.
 
 FR-21 and FR-22 still determine acceptance of tested output. FR-23 automatically retries and reassigns leased executions. The standalone Python runner finalizes its test report directly and does not participate in automatic retry or reassignment. FR-9 benchmark correctness, FR-18 artifact commits and FR-20 integration have their own outcomes. Existing FR-9 speed calculations use primary generation tokens and time. FR-10 continues consuming its existing attempt-level Metric rows.
+
+## Task plans and API
+
+Expand a task in **Task plans** and open **Task metrics**. The panel loads
+`GET /api/tasks/<id>/metrics/` on demand. Workspace administrators and permitted
+local clients receive the summary above under `data`, plus `data.attempts` in
+attempt order. An unknown task returns 404 and unauthorized access returns 403.
+
+Each row includes `attempt`, `agent_name`, `model`, `duration_ms`, `prompt_tokens`,
+`completion_tokens` (output), and `success`. The agent name comes from the worker
+record and the model from the lease. Standalone reports have no model snapshot.
+Unknown measurements and unsettled outcomes are null. An empty array displays
+"No attempts yet".
