@@ -1264,16 +1264,41 @@
     if (!isMaster) nameRow.append(agentStatus(model));
     details.append(nameRow, node("span", "agent-model", model.modelName || "Choose a model"));
     if (!isMaster && configured) { const track = node("span", "agent-track", trackRecordText(model.profile)); track.dataset.agentTrack = model.id || ""; details.append(track); }
+    if (!isMaster && configured) {
+      const task = node("span", "agent-track agent-task"), queue = node("span", "agent-track");
+      task.dataset.agentTask = model.id || ""; queue.dataset.agentQueue = model.id || "";
+      applyAgentWork(task, queue, model); details.append(task, queue);
+    }
     identity.append(avatar, details);
     const meta = node("div", "agent-meta"), api = state.apis.find(/* Find the record matching this identifier. */ (item) => item.id === model.apiId);
     meta.append(node("span", "role-label", isMaster ? "Master" : roleNames[model.role] || "General"), node("span", "", !configured ? "Setup required" : api?.name || (isMaster ? "Local endpoint" : "No connection")));
     content.append(identity, meta); return content;
   }
+  /** Describe an age in seconds, as reported by the server, in the largest whole unit. */
+  function agoText(seconds) {
+    const [value, unit] = seconds < 60 ? [seconds, "second"] : seconds < 3600 ? [Math.floor(seconds / 60), "minute"] : seconds < 86400 ? [Math.floor(seconds / 3600), "hour"] : [Math.floor(seconds / 86400), "day"];
+    return `${value} ${unit}${value === 1 ? "" : "s"} ago`;
+  }
   /** Describe the time since an agent's last heartbeat as reported by the server. */
   function lastSeenText(seconds) {
     if (seconds === null || seconds === undefined) return "Last seen: Never";
-    const [value, unit] = seconds < 60 ? [seconds, "second"] : seconds < 3600 ? [Math.floor(seconds / 60), "minute"] : seconds < 86400 ? [Math.floor(seconds / 3600), "hour"] : [Math.floor(seconds / 86400), "day"];
-    return `Last seen: ${value} ${unit}${value === 1 ? "" : "s"} ago`;
+    return `Last seen: ${agoText(seconds)}`;
+  }
+  /** FR-7: name the task a specialist is working on. */
+  function currentTaskText(model) {
+    return model.currentTask ? `Working on: ${model.currentTask.title}` : "No current task";
+  }
+  /** FR-7: describe a specialist's queue and the last result it sent back. */
+  function queueText(model) {
+    const last = model.lastResponse, queue = `Queue: ${model.queueLength || 0}`;
+    if (!last) return `${queue} · No response yet`;
+    const took = last.durationS < 60 ? `${last.durationS.toFixed(1)} s` : `${(last.durationS / 60).toFixed(1)} min`;
+    return `${queue} · Last response: ${agoText(last.secondsAgo)} (${took}${last.status === "FAILED" ? ", failed" : ""})`;
+  }
+  /** FR-7: write a specialist's current task, queue length and last response into its two status lines. */
+  function applyAgentWork(task, queue, model) {
+    if (task) { task.textContent = currentTaskText(model); task.title = task.textContent; task.classList.toggle("working", Boolean(model.currentTask)); }
+    if (queue) { queue.textContent = queueText(model); queue.title = queue.textContent; }
   }
   /** FR-10: summarize a specialist's results on real tasks, as profiled by the server. */
   function trackRecordText(profile) {
@@ -1287,7 +1312,7 @@
   /** Show the server's heartbeat verdict on a status indicator; the label never relies on color alone. */
   function applyAgentStatus(element, model) {
     element.classList.toggle("online", Boolean(model.online));
-    element.title = `${lastSeenText(model.lastSeenSeconds)}\n${trackRecordText(model.profile)}`;
+    element.title = `${lastSeenText(model.lastSeenSeconds)}\n${currentTaskText(model)}\n${queueText(model)}\n${trackRecordText(model.profile)}`;
     element.querySelector(".agent-status-label").textContent = model.online ? "Online" : "Offline";
   }
   /** Build a specialist's heartbeat indicator with a decorative dot and a text label. */
@@ -1325,11 +1350,15 @@
       const latest = new Map(agents.map(/* Index each specialist by its identifier. */ (agent) => [agent.id, agent]));
       for (const model of state.models) {
         const fresh = latest.get(model.id);
-        if (fresh) Object.assign(model, { status: fresh.status, online: fresh.online, lastSeenSeconds: fresh.lastSeenSeconds, lastHeartbeat: fresh.lastHeartbeat, profile: fresh.profile });
+        if (fresh) Object.assign(model, { status: fresh.status, online: fresh.online, lastSeenSeconds: fresh.lastSeenSeconds, lastHeartbeat: fresh.lastHeartbeat, profile: fresh.profile, currentTask: fresh.currentTask, queueLength: fresh.queueLength, lastResponse: fresh.lastResponse });
       }
       $("specialistList").querySelectorAll("[data-agent-track]").forEach(/* FR-10: refresh each track record line. */ (element) => {
         const model = state.models.find(/* Find the record matching this identifier. */ (item) => item.id === element.dataset.agentTrack);
         if (model) element.textContent = trackRecordText(model.profile);
+      });
+      $("specialistList").querySelectorAll("[data-agent-task]").forEach(/* FR-7: refresh each current task, queue and last response. */ (element) => {
+        const model = state.models.find(/* Find the record matching this identifier. */ (item) => item.id === element.dataset.agentTask);
+        if (model) applyAgentWork(element, element.parentElement.querySelector("[data-agent-queue]"), model);
       });
       $("specialistList").querySelectorAll("[data-agent-status]").forEach(/* Update this indicator from the latest status. */ (element) => {
         const model = state.models.find(/* Find the record matching this identifier. */ (item) => item.id === element.dataset.agentStatus);

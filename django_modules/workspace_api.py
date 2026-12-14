@@ -17,6 +17,7 @@ from django.http.response import HttpResponseBase
 from django.utils import timezone
 
 from .agent_profiles import profile_json
+from .agent_status import EMPTY, live_status
 from .models import (
     AIModel, APIConnection, Agent, ChatMessage, Conversation, Project,
     Workspace, WorkspaceImport,
@@ -135,16 +136,29 @@ def connection_json(connection):
             'hasKey': bool(connection.api_key), 'collapsed': True}
 
 
-def agent_json(agent):
-    """Serialize an agent and its model and endpoint references."""
+def agent_json(agent, live=None):
+    """Serialize an agent and its model and endpoint references.
+
+    live: the result of agent_status.live_status() when the caller serializes several agents at once.
+    """
     if not agent:
         return None
+    now = (live if live is not None else live_status([agent.pk] if agent.pk else [])).get(agent.pk, EMPTY)
     return {'id': str(agent.pk), 'name': agent.name, 'modelName': agent.ai_model.ollama_name if agent.ai_model else '',
             'apiId': str(agent.api_connection_id) if agent.api_connection_id else '', 'role': agent.role,
             'machine': agent.machine, 'contextWindow': agent.context_window, 'status': agent.status,
             'online': agent.is_online(), 'lastSeenSeconds': agent.seconds_since_heartbeat(),
             'lastHeartbeat': agent.last_heartbeat.isoformat() if agent.last_heartbeat else None,
+            'currentTask': now['currentTask'], 'queueLength': now['queueLength'],  # FR-7
+            'lastResponse': now['lastResponse'],
             'profile': profile_json(agent), 'collapsed': True}
+
+
+def specialists_json():
+    """Serialize every specialist with its live status (FR-7), reading that status once for all of them."""
+    agents = list(Agent.objects.exclude(role='MASTER').select_related('ai_model', 'profile').order_by('pk'))
+    live = live_status([agent.pk for agent in agents])
+    return [agent_json(agent, live) for agent in agents]
 
 
 def conversation_json(conversation):
@@ -188,7 +202,7 @@ def workspace_detail(request):
     return {'name': Workspace.objects.get(pk=1).name, 'database': 'postgresql' if settings.DATABASES['default']['ENGINE'].endswith('postgresql') else 'sqlite',
             'projects': [project_json(item) for item in projects], 'projectId': str(selected.pk) if selected else None,
             'chats': chats, 'master': agent_json(master_record()),
-            'models': [agent_json(item) for item in Agent.objects.exclude(role='MASTER').select_related('ai_model', 'profile').order_by('pk')],
+            'models': specialists_json(),
             'apis': [connection_json(item) for item in APIConnection.objects.order_by('created_at')]}
 
 
@@ -358,7 +372,7 @@ def agents(request):
     """List specialists or create one within the workspace capacity limit."""
     if request.method == 'GET':
         Agent.mark_stale()
-        return [agent_json(item) for item in Agent.objects.exclude(role='MASTER').select_related('ai_model', 'profile').order_by('pk')]
+        return specialists_json()
     data = payload(request, AGENT_FIELDS)
     with transaction.atomic():
         workspace_lock()
