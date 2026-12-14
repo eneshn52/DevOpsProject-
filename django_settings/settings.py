@@ -190,6 +190,11 @@ GENERATED_RUN = os.getenv('GENERATED_RUN', 'True').lower() in ('true', '1', 'yes
 GENERATED_RUN_DIR = os.getenv('GENERATED_RUN_DIR', str(BASE_DIR.parent / 'generated-runs'))
 GENERATED_RUN_HOST = os.getenv('GENERATED_RUN_HOST', '127.0.0.1')  # 0.0.0.0 lets other computers open the app
 FINAL_CHECK_MAX_ROUNDS = int(os.getenv('FINAL_CHECK_MAX_ROUNDS', '3'))
+# Final check: which problems the master model repairs itself before the rest goes to workers as fix tasks.
+#   checks = what the fixed checks found (default) | all = also what its own review found | off = nothing
+MASTER_REPAIR = os.getenv('MASTER_REPAIR', 'checks').lower()
+MASTER_REPAIR_MAX = int(os.getenv('MASTER_REPAIR_MAX', '3'))                 # files per round; each is one model call
+MASTER_REPAIR_FILE_CHARS = int(os.getenv('MASTER_REPAIR_FILE_CHARS', '12000'))  # a longer file goes to a worker
 # FR-28: if that repository is also pushed to a Git host, its web address (for example
 # https://github.com/team/generated-projects). The page then links each project to its branch.
 GENERATED_REPO_URL = os.getenv('GENERATED_REPO_URL', '')
