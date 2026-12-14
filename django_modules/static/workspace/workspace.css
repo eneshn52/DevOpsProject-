@@ -291,6 +291,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(4px); }
 .dependency-node rect { fill: var(--surface); stroke: var(--border); stroke-width: 1.5; }
 .dependency-node.status-assigned rect { stroke: var(--accent); }
 .dependency-node.status-in_progress rect, .dependency-node.status-completed rect { stroke: var(--online); }
+.dependency-node.status-blocked rect { stroke: var(--error); stroke-dasharray: 5 3; }
 .dependency-node.status-failed rect { stroke: var(--error); }
 .dependency-node:focus rect, .dependency-node:hover rect { stroke: var(--text); stroke-width: 2.5; }
 .dependency-node-title { fill: var(--text); font: 11px var(--font); }
@@ -300,6 +301,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(4px); }
 .task-graph-legend li { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 9px; }
 .task-graph-legend i { width: 8px; height: 8px; border: 1px solid var(--muted); border-radius: 2px; }
 .task-graph-legend .legend-progress { border-color: var(--online); }
+.task-graph-legend .legend-blocked { border: 1px dashed var(--error); }
 .task-graph-legend .legend-failed { border-color: var(--error); }
 .plan-task { padding: 15px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
 .plan-task summary { cursor: pointer; font-size: 13px; font-weight: 500; }

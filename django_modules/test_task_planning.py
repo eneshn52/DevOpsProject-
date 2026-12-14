@@ -106,6 +106,53 @@ class TaskPlanningTests(TestCase):
         reference = {'id': str(worker.pk), 'name': worker.name}
         self.assertEqual((row['assignedAgent'], row['manualAgent']), (reference, reference))
 
+    def plan_tasks(self):
+        data = self.client.get(f"{self.url}{self.body['id']}/").json()['data']
+        return {task['key']: task for task in data['tasks']}
+
+    def test_failed_dependency_blocks_direct_and_indirect_tasks_once(self):
+        self.generate()
+        Task.objects.filter(plan_key='contract').update(status='FAILED')
+        tasks = self.plan_tasks()
+        self.assertFalse(tasks['contract']['blocked'])
+        for key in ('frontend', 'backend', 'test'):
+            self.assertTrue(tasks[key]['blocked'])
+            self.assertEqual(tasks[key]['blockedBy'], ['contract'])
+            self.assertEqual(tasks[key]['status'], 'PENDING')
+        self.assertEqual(ready_tasks(), [])
+        progress = self.client.get(self.url).json()['data']['progress']
+        self.assertEqual(progress['total'], 4)
+        self.assertEqual(progress['states']['BLOCKED'], 3)
+        self.assertEqual(progress['states']['PENDING'], 0)
+
+    def test_cancelled_and_failed_dependencies_are_both_reported(self):
+        self.generate()
+        Task.objects.filter(plan_key='contract').update(status='COMPLETED')
+        Task.objects.filter(plan_key='frontend').update(status='CANCELLED')
+        self.assertEqual(self.plan_tasks()['test']['blockedBy'], ['frontend'])
+        Task.objects.filter(plan_key='backend').update(status='FAILED')
+        self.assertEqual(self.plan_tasks()['test']['blockedBy'], ['backend', 'frontend'])
+
+    def test_requeue_clears_blockers_and_completion_releases_dependents(self):
+        self.generate()
+        contract = Task.objects.filter(plan_key='contract')
+        contract.update(status='FAILED')
+        self.assertTrue(self.plan_tasks()['test']['blocked'])
+        contract.update(status='PENDING')
+        self.assertFalse(any(task['blocked'] for task in self.plan_tasks().values()))
+        self.assertEqual([task.plan_key for task in ready_tasks()], ['contract'])
+        contract.update(status='COMPLETED')
+        self.assertTrue(all(not task['blockedBy'] for task in self.plan_tasks().values()))
+        self.assertEqual({task.plan_key for task in ready_tasks()}, {'frontend', 'backend'})
+        states = self.client.get(self.url).json()['data']['progress']['states']
+        self.assertEqual((states['BLOCKED'], states['PENDING']), (0, 3))
+
+    def test_pending_dependencies_without_failures_are_not_blocked(self):
+        self.generate()
+        for task in self.plan_tasks().values():
+            self.assertFalse(task['blocked'])
+            self.assertEqual(task['blockedBy'], [])
+
     def test_generated_dependencies_release_parallel_branches_and_wait_for_the_join(self):
         """A saved master plan releases independent branches and blocks its join until both finish."""
         self.assertEqual(self.generate().status_code, 201)
@@ -382,7 +429,7 @@ class TaskPlanningTests(TestCase):
             'total': 5,
             'completed': 2,
             'percent': 40,
-            'states': {'PENDING': 1, 'ASSIGNED': 0, 'IN_PROGRESS': 1, 'COMPLETED': 2, 'FAILED': 1, 'CANCELLED': 0, 'OTHER': 0},
+            'states': {'PENDING': 1, 'BLOCKED': 0, 'ASSIGNED': 0, 'IN_PROGRESS': 1, 'COMPLETED': 2, 'FAILED': 1, 'CANCELLED': 0, 'OTHER': 0},
         })
 
     def test_empty_project_dashboard_progress_is_zero(self):
@@ -392,7 +439,7 @@ class TaskPlanningTests(TestCase):
             'total': 0,
             'completed': 0,
             'percent': 0,
-            'states': {'PENDING': 0, 'ASSIGNED': 0, 'IN_PROGRESS': 0, 'COMPLETED': 0, 'FAILED': 0, 'CANCELLED': 0, 'OTHER': 0},
+            'states': {'PENDING': 0, 'BLOCKED': 0, 'ASSIGNED': 0, 'IN_PROGRESS': 0, 'COMPLETED': 0, 'FAILED': 0, 'CANCELLED': 0, 'OTHER': 0},
         })
 
     def test_csrf_and_workspace_access_rules_apply_to_plans(self):

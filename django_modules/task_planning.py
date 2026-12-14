@@ -1,6 +1,7 @@
 """Generate and persist bounded task dependency plans without executing tasks."""
 import json
 import re
+from collections import defaultdict
 from datetime import timedelta
 
 from django.conf import settings
@@ -112,6 +113,30 @@ def expire_plans(project_id):
     )
 
 
+def task_blockers(statuses, edges):
+    """Map pending task IDs to the failed or cancelled ancestors in this snapshot."""
+    failures = [pk for pk, status in statuses.items() if status in ('FAILED', 'CANCELLED')]
+    if not failures:
+        return {}
+    dependents = defaultdict(list)
+    for task_id, prerequisite_id in edges:
+        dependents[prerequisite_id].append(task_id)
+
+    blocked = defaultdict(set)
+    for failure in failures:
+        remaining = [failure]
+        seen = set()
+        while remaining:
+            pk = remaining.pop()
+            if pk in seen:
+                continue
+            seen.add(pk)
+            if statuses.get(pk) == 'PENDING':
+                blocked[pk].add(failure)
+            remaining.extend(dependents.get(pk, ()))
+    return blocked
+
+
 def plan_json(plan, include_tasks=False):
     """Serialize a plan and optionally its tasks without exposing endpoint credentials."""
     result = {'id': str(plan.pk), 'projectId': str(plan.project_id), 'request': plan.request_text,
@@ -122,6 +147,9 @@ def plan_json(plan, include_tasks=False):
     if include_tasks:
         tasks = list(plan.tasks.order_by('pk').select_related('assigned_agent', 'manual_agent')
                      .prefetch_related('dependencies__depends_on'))
+        keys = {task.pk: task.plan_key for task in tasks}
+        blockers = task_blockers({task.pk: task.status for task in tasks},
+                                 ((task.pk, edge.depends_on_id) for task in tasks for edge in task.dependencies.all()))
         result['tasks'] = [
             {'id': str(task.pk), 'key': task.plan_key, 'title': task.title, 'type': task.type,
              'instructions': task.instructions, 'requiredCapabilities': task.required_capabilities,
@@ -129,6 +157,8 @@ def plan_json(plan, include_tasks=False):
              'capabilityWeights': task.capability_weights,
              'expectedOutput': task.expected_output, 'acceptanceCriteria': task.acceptance_criteria,
              'status': task.status,
+             'blocked': task.pk in blockers,
+             'blockedBy': sorted(keys[pk] for pk in blockers.get(task.pk, ())),
              'assignedAgent': {'id': str(task.assigned_agent_id), 'name': task.assigned_agent.name}
              if task.assigned_agent_id else None,
              'manualAgent': {'id': str(task.manual_agent_id), 'name': task.manual_agent.name}
@@ -255,9 +285,12 @@ def project_plans(request, project_id):
         rows = list(project.task_plans.annotate(task_count=Count('tasks')).order_by('-created_at', '-id')[offset:offset + 21])
         states = {status: 0 for status, _ in Task.STATUS_CHOICES}
         states['OTHER'] = 0
-        for row in project.tasks.values('status').annotate(count=Count('pk')):
-            status = row['status'] if row['status'] in states else 'OTHER'
-            states[status] += row['count']
+        statuses = dict(project.tasks.values_list('pk', 'status'))
+        edges = TaskDependency.objects.filter(task__project=project).values_list('task_id', 'depends_on_id')
+        for status in statuses.values():
+            states[status if status in states else 'OTHER'] += 1
+        states['BLOCKED'] = len(task_blockers(statuses, edges))
+        states['PENDING'] -= states['BLOCKED']
         total = sum(states.values())
         completed = states.get('COMPLETED', 0)
         return {'items': [plan_json(plan) for plan in rows[:20]],
