@@ -2,8 +2,8 @@
 import json
 from decimal import Decimal
 
-from .models import Task
-from .workspace_api import APIError
+from .models import Agent, Task
+from .workspace_api import APIError, endpoint
 
 
 def same_json(left, right):
@@ -77,15 +77,18 @@ def _tokens(payload, component, tested):
     return None
 
 
-def task_metrics(task_id):
+def task_metrics(task_id, *, include_attempts=False):
     """Return the eight FR-26 fields. A missing task raises Task.DoesNotExist."""
-    rows = list(Task.objects.filter(pk=task_id).values_list(
+    rows = list(Task.objects.filter(pk=task_id).order_by('worker_results__attempt').values_list(
         'pk', 'status', 'attempts', 'test_result',
-        'worker_results__attempt', 'worker_results__agent_id', 'worker_results__result', 'worker_results__prompt'))
+        'worker_results__attempt', 'worker_results__agent_id', 'worker_results__result', 'worker_results__prompt',
+        'worker_results__agent__name', 'worker_results__model_name', 'worker_results__status', named=True))
     if not rows:
         raise Task.DoesNotExist(task_id)
     pk, status, claims, report = rows[0][:4]
-    attempts = {number: (agent, result) for *_, number, agent, result, prompt in rows if number is not None}
+    attempts = {row.worker_results__attempt: (row.worker_results__agent_id, row.worker_results__result)
+                for row in rows if row.worker_results__attempt is not None}
+    labels = {row.worker_results__attempt: row[-3:] for row in rows}
     standalone = isinstance(report, dict) and all(
             result.get('testReport') != report for _, result in attempts.values())
     if standalone:
@@ -93,9 +96,13 @@ def task_metrics(task_id):
         if number is not None and number not in attempts:
             attempts[number] = (report.get('executing_agent_id'), report)
 
+            if include_attempts:
+                name = Agent.objects.filter(pk=report.get('executing_agent_id')).values_list('name', flat=True).first()
+                labels[number] = (name, None, status)
+
     # The saved prompt describes only this lease's legacy token coverage.
-    tested_leases = {number for *_, number, agent, result, prompt in rows
-                     if prompt and prompt.endswith((
+    tested_leases = {row.worker_results__attempt for row in rows
+                     if row.worker_results__prompt and row.worker_results__prompt.endswith((
                          '\nImplement solve(value) as pure Python using builtins. Return exactly one .py file in the required files array.',
                          '\nImplement solve(value) as pure Python using builtins. Return only raw Python source without Markdown fences.'))}
     # Without evidence for each numbered claim, earlier execution is unknowable.
@@ -109,20 +116,36 @@ def task_metrics(task_id):
                    duration_ms=None, prompt_tokens=None, completion_tokens=None, total_tokens=None,
                    retries=max(0, len(attempts) - 1) if complete else None,
                    passed={'COMPLETED': True, 'FAILED': False}.get(status))
+    details = []
+    durations = []
+    for number, (_, result) in sorted(attempts.items()):
+        seconds = result.get('measurement', {}).get('duration_s', result.get('duration_s'))
+        duration = Decimal(str(seconds)) * 1000 if seconds is not None else None
+        if duration is not None:
+            durations.append(duration)
+        tested = number in tested_leases or 'testReport' in result or result is report
+        item = {key: _tokens(result, key, tested) for key in ('prompt_tokens', 'completion_tokens')}
+        if include_attempts:
+            name, model, outcome = labels[number]
+            item.update(attempt=number, agent_name=name, model=model,
+                        duration_ms=round(duration) if duration is not None else None,
+                        success={'COMPLETED': True, 'FAILED': False}.get(outcome))
+        details.append(item)
+    if include_attempts:
+        summary['attempts'] = details
     if not complete or not attempts:
         return summary
-    durations = []
-    for _, result in attempts.values():
-        seconds = result.get('measurement', {}).get('duration_s', result.get('duration_s'))
-        if seconds is not None:
-            durations.append(Decimal(str(seconds)))
     if len(durations) == len(attempts):
-        summary['duration_ms'] = round(sum(durations) * 1000)
+        summary['duration_ms'] = round(sum(durations))
     for key in ('prompt_tokens', 'completion_tokens'):
-        counts = [_tokens(result, key, number in tested_leases or 'testReport' in result or result is report)
-                  for number, (_, result) in attempts.items()]
+        counts = [item[key] for item in details]
         if None not in counts:
             summary[key] = sum(counts)
     if summary['prompt_tokens'] is not None and summary['completion_tokens'] is not None:
         summary['total_tokens'] = summary['prompt_tokens'] + summary['completion_tokens']
     return summary
+
+
+@endpoint('GET')
+def metrics_view(request, task_id):
+    return task_metrics(task_id, include_attempts=True)
