@@ -1,6 +1,6 @@
 # Project status and implementation roadmap
 
-Updated: 4 November 2026.
+Updated: 14 December 2026.
 
 The project provides a local coding workspace with PostgreSQL persistence, chat with a configured master model, validated task-plan generation, an authenticated FR-16 worker execution protocol, and an FR-9 benchmark workflow that updates capability scores after a complete successful run.
 
@@ -49,6 +49,7 @@ User request
 | FR-20 project integration | When a plan's tasks are all completed, their file outputs are merged in dependency order into one project, checked (Python syntax, JSON, HTML links, a start command), given a README/requirements/manifest, and committed once to the project's branch. Conflicting independent outputs fail the integration without a commit. See `WORKSPACE_API.md`. |
 | FR-24 output conflict resolution | Different contents for the same file from independent completed tasks in one plan (or legacy plan-less tasks in one project) are recorded as a conflict and sent to a pending INTEGRATION resolver task. The source versions are preserved, pending descendants wait for the resolver, the conflicted path is not overwritten while unresolved, and only a resolver result containing that file can close the conflict and commit it. Sequential task edits are not treated as conflicts. |
 | FR-25 project progress dashboard | The task-plan workspace shows project-wide task counts and completion percentage, and a status-colored, interactive dependency graph for the selected plan. Graph arrows point from prerequisites to dependent tasks, live task states refresh while work is running, and the graph scrolls on narrow screens. |
+| FR-15 manual assignment | Users can inspect the scheduler's recommendation and specialist eligibility, pin a task to one specialist, or return it to automatic assignment. Pins are honored only when the pinned worker pulls work; unstarted claims are safely requeued, active leases are protected, and accepted changes are audited. See `fr-15-manual-assignment.md`. |
 | FR-23 retry and reassignment | A failed attempt returns the task to the queue until `TASK_MAX_ATTEMPTS` (default 3). The retry goes to an agent that has not failed the task when one is available, carries the previous failure reason, and uses a new seed. Tasks held by workers that went offline are taken back. See `fr-23-retry-reassign.md`. |
 | FR-9 benchmark and FR-8 scores | Django admin can queue a 14-case benchmark for an online, idle specialist. Coding, reasoning, context retrieval, and generation speed are measured through the FR-16 worker channel. Scores replace the profile together only after all cases return valid results; execution/measurement failures preserve existing scores. |
 
@@ -60,7 +61,7 @@ A database table or status field is a starting point for these features, not a c
 | --- | --- |
 | Agent status and heartbeat fields | Browser-side health probes and richer availability reporting. Worker heartbeats and stale-agent detection are implemented. |
 | Capability metrics and agent scores | FR-8 profile storage and FR-9 benchmark updates are implemented. Routing policy can be refined with real usage. |
-| Task assignment, status, and attempt-count fields | FR-16 leases, attempts, result delivery, deadlines, and outbox recovery are implemented. Background scheduling and capacity reservations remain future work. |
+| Task assignment, status, and attempt-count fields | FR-14 scoring, FR-15 user assignment pins, FR-16 leases, attempts, result delivery, deadlines, and outbox recovery are implemented. Background scheduling and capacity reservations remain future work. |
 | Tasks and dependency records | Dependency validation, runnable-task filtering, and passing completed direct-prerequisite outputs to workers are implemented. Transferring repository artifacts remains future work; failed tasks are retried automatically (FR-23). |
 | Code artifacts and artifact reviews | FR-18 stores and commits artifacts; FR-20 integrates them. FR-24 detects conflicting same-file outputs from independent tasks and queues a resolver; automated checks, reviewer execution, and broader final integration remain future work. |
 | Execution metrics | Automatic recording of durations, token usage, failures, and retries during worker execution. |
@@ -133,6 +134,7 @@ Done when: a representative request produces a verified project across the inten
 | `django_modules/workspace_api.py` | Workspace/project/chat-history/configuration APIs, access checks, validation, and browser import. |
 | `django_modules/chat_service.py` | Master-model transport and persisted chat exchanges. |
 | `django_modules/task_planning.py` | Structured plan generation, validation, history, and atomic task persistence. |
+| `django_modules/manual_assignment.py` | FR-15 user assignment API, shared scheduler recommendations, and assignment audit state. |
 | `django_modules/static/workspace/workspace.js` | Browser state, API calls, configuration forms, conversations, and task-plan interaction. |
 | `templates/index.html` and `django_modules/static/workspace/workspace.css` | Workspace markup and styling. |
 | `django_modules/tests.py`, `test_workspace_api.py`, and `test_task_planning.py` | Existing model, workspace, planning, concurrency, and migration tests. |

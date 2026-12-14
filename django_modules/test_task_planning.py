@@ -74,6 +74,8 @@ class TaskPlanningTests(TestCase):
         self.assertEqual(data['taskCount'], 4)
         self.assertEqual([task['key'] for task in data['tasks']], ['contract', 'frontend', 'backend', 'test'])
         self.assertTrue(all(task['status'] == 'PENDING' for task in data['tasks']))
+        self.assertTrue(all(task['assignedAgent'] is None and task['manualAgent'] is None
+                            for task in data['tasks']))
         self.assertEqual(TaskDependency.objects.count(), 4)
         self.assertSetEqual(set(TaskDependency.objects.values_list('task__plan_key', 'depends_on__plan_key')),
                             {('frontend', 'contract'), ('backend', 'contract'),
@@ -92,6 +94,17 @@ class TaskPlanningTests(TestCase):
         self.assertEqual(saved, data)
         self.assertNotIn('planner-secret', json.dumps(saved))
         self.assertNotIn('planner-secret', self.client.get(self.url).content.decode())
+
+    def test_plan_json_includes_current_assignment_and_manual_pin(self):
+        self.assertEqual(self.generate().status_code, 201)
+        task = Task.objects.get(plan_key='contract')
+        worker = Agent.objects.create(name='Assigned specialist', role='BACKEND')
+        Task.objects.filter(pk=task.pk).update(status='ASSIGNED', attempts=1,
+                                               assigned_agent=worker, manual_agent=worker)
+        saved = self.client.get(f'{self.url}{task.plan_id}/').json()['data']
+        row = next(item for item in saved['tasks'] if item['id'] == str(task.pk))
+        reference = {'id': str(worker.pk), 'name': worker.name}
+        self.assertEqual((row['assignedAgent'], row['manualAgent']), (reference, reference))
 
     def test_generated_dependencies_release_parallel_branches_and_wait_for_the_join(self):
         """A saved master plan releases independent branches and blocks its join until both finish."""

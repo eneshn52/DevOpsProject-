@@ -268,6 +268,13 @@ class Task(models.Model):
         related_name='assigned_tasks',
         db_column='assigned_agent_id'
     )
+    manual_agent = models.ForeignKey(
+        Agent,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='pinned_tasks',
+    )
     type = models.CharField(max_length=50, choices=TYPE_CHOICES, default='GENERAL', help_text="e.g. FRONTEND, BACKEND, DATABASE, TESTING, INTEGRATION")
     title = models.CharField(max_length=200)
     instructions = models.TextField(blank=True)
@@ -333,6 +340,22 @@ class TaskDependency(models.Model):
     def __str__(self):
         """Return a readable label for this database record."""
         return f"{self.task.title} -> depends on -> {self.depends_on.title}"
+
+
+class TaskAssignmentEvent(models.Model):
+    task = models.ForeignKey(Task, on_delete=models.CASCADE, related_name='assignment_events')
+    actor = models.CharField(max_length=150)
+    previous_agent = models.ForeignKey(
+        Agent, on_delete=models.SET_NULL, null=True, blank=True, related_name='previous_assignment_events')
+    new_agent = models.ForeignKey(
+        Agent, on_delete=models.SET_NULL, null=True, blank=True, related_name='new_assignment_events')
+    previous_status = models.CharField(max_length=50)
+    new_status = models.CharField(max_length=50)
+    reason = models.CharField(max_length=500, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
 
 
 # ==========================================

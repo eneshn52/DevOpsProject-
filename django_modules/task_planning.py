@@ -120,14 +120,20 @@ def plan_json(plan, include_tasks=False):
               'error': plan.error or None, 'errorCode': plan.error_code or None,
               'createdAt': plan.created_at.isoformat(), 'updatedAt': plan.updated_at.isoformat()}
     if include_tasks:
-        tasks = list(plan.tasks.order_by('pk').prefetch_related('dependencies__depends_on'))
+        tasks = list(plan.tasks.order_by('pk').select_related('assigned_agent', 'manual_agent')
+                     .prefetch_related('dependencies__depends_on'))
         result['tasks'] = [
             {'id': str(task.pk), 'key': task.plan_key, 'title': task.title, 'type': task.type,
              'instructions': task.instructions, 'requiredCapabilities': task.required_capabilities,
              'workerContext': task.worker_context,
              'capabilityWeights': task.capability_weights,
              'expectedOutput': task.expected_output, 'acceptanceCriteria': task.acceptance_criteria,
-             'status': task.status, 'dependsOn': [edge.depends_on.plan_key for edge in sorted(task.dependencies.all(), key=lambda edge: edge.pk)]}
+             'status': task.status,
+             'assignedAgent': {'id': str(task.assigned_agent_id), 'name': task.assigned_agent.name}
+             if task.assigned_agent_id else None,
+             'manualAgent': {'id': str(task.manual_agent_id), 'name': task.manual_agent.name}
+             if task.manual_agent_id else None,
+             'dependsOn': [edge.depends_on.plan_key for edge in sorted(task.dependencies.all(), key=lambda edge: edge.pk)]}
             for task in tasks
         ]
         result['taskCount'] = len(tasks)

@@ -9,6 +9,7 @@ from .models import (
     Project,
     ChatMessage,
     Task,
+    TaskAssignmentEvent,
     TaskDependency,
     TaskPlan,
     Metric,
@@ -197,6 +198,23 @@ class TaskPlanAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         """Retain saved plan history for inspection."""
+        return False
+
+
+@admin.register(TaskAssignmentEvent)
+class TaskAssignmentEventAdmin(admin.ModelAdmin):
+    list_display = ('task', 'actor', 'previous_agent', 'new_agent', 'previous_status', 'new_status', 'created_at')
+    list_filter = ('previous_status', 'new_status', 'created_at')
+    search_fields = ('task__title', 'actor', 'reason')
+    readonly_fields = tuple(field.name for field in TaskAssignmentEvent._meta.fields)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
         return False
 
 
