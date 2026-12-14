@@ -84,14 +84,20 @@
   }
   const currentChat = /* Find the currently selected conversation. */ () => state.chats.find(/* Find the record matching this identifier. */ (chat) => chat.id === currentChatId);
 
+  /** Read the current security token. Django replaces it when someone signs in, even in another tab,
+   *  so the cookie is read at every request; the value written into the page at load time is only a fallback. */
+  function csrfToken() {
+    const cookie = document.cookie.split("; ").find(/* Find the token cookie. */ (item) => item.startsWith("csrftoken="));
+    return cookie ? decodeURIComponent(cookie.slice("csrftoken=".length)) : document.querySelector('[name="csrfmiddlewaretoken"]').value;
+  }
   /** Call a same-origin JSON API with CSRF protection and readable errors. */
 
   async function apiRequest(path, { method = "GET", body, signal } = {}) {
-    const headers = { "Accept": "application/json" };
-    if (body !== undefined) headers["Content-Type"] = "application/json";
-    if (method !== "GET") headers["X-CSRFToken"] = document.querySelector('[name="csrfmiddlewaretoken"]').value;
+    const headers = { "Accept": "application/json" }, isForm = body instanceof FormData;  // FR-1: a file is sent as form data
+    if (body !== undefined && !isForm) headers["Content-Type"] = "application/json";
+    if (method !== "GET") headers["X-CSRFToken"] = csrfToken();
     let response;
-    try { response = await fetch(path, { method, headers, signal, credentials: "same-origin", body: body === undefined ? undefined : JSON.stringify(body) }); }
+    try { response = await fetch(path, { method, headers, signal, credentials: "same-origin", body: body === undefined ? undefined : isForm ? body : JSON.stringify(body) }); }
     catch (error) { if (signal?.aborted) throw error; throw new Error("Could not reach the workspace server. Check your connection."); }
     let result;
     try { result = await response.json(); } catch { throw new Error(`The server returned an unreadable response (${response.status}).`); }
@@ -166,7 +172,21 @@
   }
 
   $("projectPicker").onchange = /* Load the selected project and its saved conversations. */ () => { saveDraft(); clearTimeout(pollTimer); state.projectId = $("projectPicker").value; currentChatId = null; $("input").value = ""; refreshWorkspace(); };
-  $("newProjectBtn").onclick = /* Open an empty project creation form. */ () => { $("projectForm").reset(); openDialog("projectDialog"); $("projectName").focus(); };
+  $("newProjectBtn").onclick = /* Open an empty project creation form. */ () => { $("projectForm").reset(); $("projectFileNote").textContent = $("projectFileNote").dataset.default; openDialog("projectDialog"); $("projectName").focus(); };
+  /** FR-1: read an uploaded .txt, .md or .pdf file into the Requirements box. */
+  $("projectFile").onchange = async /* Send the chosen file to the server and show its text. */ () => {
+    const file = $("projectFile").files[0], note = $("projectFileNote");
+    if (!file) { note.textContent = note.dataset.default; return; }
+    note.textContent = `Reading ${file.name}…`;
+    try {
+      const form = new FormData(); form.append("file", file);
+      const data = await apiRequest("/api/documents/extract/", { method: "POST", body: form });
+      $("projectRequirements").value = data.text;
+      if (!$("projectName").value.trim()) $("projectName").value = data.name.replace(/\.[^.]+$/, "").slice(0, 200);
+      const size = `${data.characters.toLocaleString("en-US")} characters${data.pages ? ` from ${data.pages} page${data.pages === 1 ? "" : "s"}` : ""}`;
+      note.textContent = `${data.name}: ${size} read into the box above.${data.headingsMarked ? ` ${data.headingsMarked} section headings were marked with # so the document can be split by section.` : ""} Check the text, then create the project.`;
+    } catch (error) { $("projectFile").value = ""; note.textContent = error.message; toast(error.message); }
+  };
   $("projectForm").onsubmit = async /* Create a project in the database and select it. */ (event) => {
     event.preventDefault(); const button = $("projectForm").querySelector('[type="submit"]'); button.disabled = true;
     try {
