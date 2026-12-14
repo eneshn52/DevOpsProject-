@@ -842,12 +842,13 @@
       const position = positions.get(keyOf(task));
       const group = document.createElementNS(svg.namespaceURI, "g");
       group.classList.add("dependency-node", `status-${String(task.status).toLowerCase()}`);
+      group.id = `dependency-node-${task.id}`;
       group.setAttribute("transform", `translate(${position.x} ${position.y})`);
       group.setAttribute("role", "button");
       group.setAttribute("tabindex", "0");
-      group.setAttribute("aria-label", `${task.title}, ${String(task.status).replace(/_/g, " ").toLowerCase()}. Open task details.`);
+      group.setAttribute("aria-label", `${task.title}, ${String(task.status).replace(/_/g, " ").toLowerCase()}${task.manualAgent ? `, pinned to ${task.manualAgent.name}` : ""}. Open task details.`);
       const title = document.createElementNS(svg.namespaceURI, "title");
-      title.textContent = `${task.key} — ${task.title} · ${task.status}`;
+      title.textContent = `${task.key} — ${task.title} · ${task.status}${task.manualAgent ? ` · Pinned to ${task.manualAgent.name}` : ""}`;
       const rect = document.createElementNS(svg.namespaceURI, "rect");
       rect.setAttribute("width", String(nodeWidth));
       rect.setAttribute("height", String(nodeHeight));
@@ -862,8 +863,14 @@
       keyText.setAttribute("x", "12");
       keyText.setAttribute("y", "45");
       keyText.textContent = task.key;
+      const pinText = document.createElementNS(svg.namespaceURI, "text");
+      pinText.classList.add("dependency-node-pin");
+      pinText.setAttribute("x", String(nodeWidth - 12));
+      pinText.setAttribute("y", "45");
+      pinText.setAttribute("text-anchor", "end");
+      pinText.textContent = task.manualAgent ? "Pinned" : "";
       const statusText = document.createElementNS(svg.namespaceURI, "text");
-      statusText.classList.add("dependency-node-status");
+      statusText.classList.add("dependency-node-status", "dependency-node-state");
       statusText.setAttribute("x", "12");
       statusText.setAttribute("y", "64");
       statusText.textContent = String(task.status).replace(/_/g, " ");
@@ -881,7 +888,7 @@
           openTaskDetails();
         }
       });
-      group.append(title, rect, titleText, keyText, statusText);
+      group.append(title, rect, titleText, keyText, pinText, statusText);
       svg.append(group);
     }
 
@@ -898,6 +905,112 @@
       legend.append(item);
     }
     section.append(legend);
+    return section;
+  }
+
+  function renderTaskAssignment(projectId, task, details) {
+    const section = node("section", "task-assignment");
+    section.append(node("h4", "", "Assignment"));
+    const current = node("p", "assignment-current", "Loading assignment…");
+    const recommendation = node("p", "assignment-recommendation");
+    const selectLabel = node("label", "", "Assign to");
+    const select = node("select", "assignment-select");
+    selectLabel.append(select);
+    const reasonLabel = node("label", "", "Reason (optional)");
+    const reason = node("input", "assignment-reason");
+    reason.type = "text";
+    reason.maxLength = 500;
+    reason.placeholder = "Why are you changing the assignment?";
+    reasonLabel.append(reason);
+    const save = node("button", "button button-primary assignment-save", "Save assignment");
+    save.type = "button";
+    select.disabled = reason.disabled = save.disabled = true;
+    const message = node("p", "assignment-message");
+    message.hidden = true;
+    section.append(current, recommendation, selectLabel, reasonLabel, save, message);
+
+    const renderData = (assignment) => {
+      task.status = assignment.status;
+      task.assignedAgent = assignment.assignedAgent;
+      task.manualAgent = assignment.manualAgent;
+      task.attempts = assignment.attempts;
+      const graphNode = $(`dependency-node-${task.id}`);
+      if (graphNode) {
+        graphNode.setAttribute("class", `dependency-node status-${String(task.status).toLowerCase()}`);
+        graphNode.setAttribute("aria-label", `${task.title}, ${String(task.status).replace(/_/g, " ").toLowerCase()}${task.manualAgent ? `, pinned to ${task.manualAgent.name}` : ""}. Open task details.`);
+        const title = graphNode.querySelector("title");
+        if (title) title.textContent = `${task.key} — ${task.title} · ${task.status}${task.manualAgent ? ` · Pinned to ${task.manualAgent.name}` : ""}`;
+        const pin = graphNode.querySelector(".dependency-node-pin");
+        if (pin) pin.textContent = task.manualAgent ? "Pinned" : "";
+        const graphStatus = graphNode.querySelector(".dependency-node-state");
+        if (graphStatus) graphStatus.textContent = String(task.status).replace(/_/g, " ");
+      }
+      current.textContent = `Current agent: ${assignment.assignedAgent?.name || "Not assigned yet"} · ${
+        assignment.manualAgent ? `Pinned to ${assignment.manualAgent.name}` : "Automatic assignment"} · ${
+        assignment.attempts} attempt${assignment.attempts === 1 ? "" : "s"}`;
+      const recommended = assignment.candidates.find((candidate) => candidate.agentId === assignment.recommendedAgentId);
+      recommendation.textContent = recommended
+        ? `Recommended agent: ${recommended.name} · score ${recommended.score === null ? "not benchmarked" : recommended.score.toFixed(1)}`
+        : "Recommended agent: none currently eligible.";
+
+      select.replaceChildren();
+      const automatic = node("option", "", `Automatic (recommended: ${recommended?.name || "none"})`);
+      automatic.value = "";
+      select.append(automatic);
+      for (const candidate of assignment.candidates) {
+        const scoreLabel = candidate.score === null ? "not benchmarked" : `score ${candidate.score.toFixed(1)}`;
+        const statusLabel = candidate.online ? "online" : "offline";
+        const why = candidate.reason ? ` · ${candidate.reason}` : "";
+        const option = node("option", "", `${candidate.name} · ${candidate.model || "no model"} · ${statusLabel} · ${scoreLabel}${why}`);
+        option.value = candidate.agentId;
+        option.disabled = !candidate.eligible;
+        select.append(option);
+      }
+      select.value = assignment.manualAgent?.id || "";
+      const locked = assignment.status === "IN_PROGRESS" ||
+        ["COMPLETED", "FAILED", "CANCELLED"].includes(assignment.status);
+      select.disabled = reason.disabled = save.disabled = locked;
+      message.textContent = locked
+        ? assignment.status === "IN_PROGRESS"
+          ? "This task is running; assignment cannot be changed until it finishes or fails."
+          : "This task is final; its assignment cannot be changed."
+        : "";
+      message.hidden = !locked;
+      message.classList.toggle("is-error", locked);
+      message.classList.toggle("is-warning", false);
+    };
+    const showMessage = (text, isError = false, isWarning = false) => {
+      message.textContent = text;
+      message.hidden = !text;
+      message.classList.toggle("is-error", isError);
+      message.classList.toggle("is-warning", isWarning);
+    };
+    const load = async () => {
+      select.disabled = reason.disabled = save.disabled = true;
+      try {
+        const assignment = await apiRequest(`/api/projects/${projectId}/tasks/${task.id}/assignment/`);
+        renderData(assignment);
+      } catch (error) {
+        current.textContent = "Assignment details could not be loaded.";
+        showMessage(error.message, true);
+      }
+    };
+    details.addEventListener("toggle", () => { if (details.open) load(); });
+    save.onclick = async () => {
+      save.disabled = true;
+      showMessage("");
+      try {
+        const updated = await apiRequest(`/api/projects/${projectId}/tasks/${task.id}/assignment/`, {
+          method: "PUT", body: { agentId: select.value || null, reason: reason.value.trim() },
+        });
+        renderData(updated);
+        showMessage(updated.warning || "Assignment saved.", false, Boolean(updated.warning));
+        reason.value = "";
+      } catch (error) {
+        showMessage(error.message, true);
+        save.disabled = false;
+      }
+    };
     return section;
   }
 
@@ -948,6 +1061,7 @@
         details.append(node("p", "", task.instructions));
         if (task.workerContext) details.append(node("h4", "", "Task-specific worker context"), node("p", "", task.workerContext));
         details.append(node("h4", "", "Dependencies"), node("p", "", task.dependsOn.length ? task.dependsOn.join(", ") : "None — can start when execution is available."));
+        details.append(renderTaskAssignment(plans.projectId, task, details));
         details.append(node("h4", "", "Required capabilities"), node("p", "", task.requiredCapabilities.join(", ")));
         if (task.capabilityWeights) details.append(node("h4", "", "Capability weights"), node("p", "", Object.entries(task.capabilityWeights).map(/* Format each stored capability weight as a percentage. */ ([name, weight]) => `${name}: ${Math.round(weight * 100)}%`).join(", ")));
         details.append(node("h4", "", "Expected output"), node("p", "", task.expectedOutput));

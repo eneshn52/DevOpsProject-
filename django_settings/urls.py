@@ -30,6 +30,7 @@ from django_modules import project_run
 from django_modules import agent_dashboard
 from django_modules import document_splitting
 from django_modules import project_download
+from django_modules import manual_assignment
 
 urlpatterns = [
     path('api/agents/<int:agent_id>/tasks/<int:task_id>/test-result/', task_distribution.test_result),
@@ -56,6 +57,7 @@ urlpatterns = [
     path('api/projects/<int:project_id>/plans/<uuid:plan_id>/run/', project_run.plan_run, name='plan_run'),
     path('api/projects/<int:project_id>/plans/<uuid:plan_id>/run/stop/', project_run.plan_run_stop, name='plan_run_stop'),
     path('api/projects/<int:project_id>/plans/<uuid:plan_id>/run/tests/', project_run.plan_run_tests, name='plan_run_tests'),
+    path('api/projects/<int:project_id>/tasks/<int:task_id>/assignment/', manual_assignment.task_assignment, name='task_assignment'),
     path('api/projects/<int:project_id>/run/', project_control.project_run, name='project_run'),
     path('api/projects/<int:project_id>/docs/', docs_generation.project_docs, name='project_docs'),
     path('api/conversations/', workspace_api.conversations, name='conversations'),

@@ -4,7 +4,7 @@ import pytest
 from django.utils import timezone
 
 from .models import Agent, Task
-from .scheduler import is_eligible, pick_task_for, score
+from .scheduler import is_eligible, pick_task_for, rank_candidates, score
 
 NOW = timezone.now()
 
@@ -200,3 +200,47 @@ def test_unknown_task_type_uses_default_weights():
     a, b, c = trio()
     general = make_task(pk=10, type='GENERAL')
     assert pick(a, [general], [a, b, c]) is general   # equal weights: A 80, C 76.25, B 72.5
+
+
+def test_pinned_task_is_taken_only_by_the_pinned_agent_without_score_comparison():
+    a, b, c = trio()
+    task = make_task(pk=10, type='BACKEND', manual_agent=c)
+    assert pick(c, [task], [a, b, c]) is task
+    assert pick(a, [task], [a, b, c]) is None
+
+
+def test_pinned_agent_must_be_online_and_fit_its_context():
+    a, b, c = trio()
+    task = make_task(pk=10, manual_agent=c)
+    offline = make_agent(pk=c.pk, status='OFFLINE')
+    small = make_agent(pk=c.pk, context_window=1024)
+    assert pick(offline, [task], [a, b, offline]) is None
+    assert pick(small, [task], [a, b, small]) is None
+
+
+def test_pinned_agent_can_retry_after_failing_the_task():
+    a, b, c = trio()
+    task = make_task(pk=10, manual_agent=c)
+    assert pick(c, [task], [a, b, c], failed={10: {c.pk}}) is task
+    candidate = next(row for row in rank_candidates(task, [a, b, c], NOW, SCORES, {}, {10: {c.pk}}, WEIGHTS)
+                     if row['agent_id'] == c.pk)
+    assert candidate['score'] == pytest.approx(76.25)
+    assert (candidate['eligible'], candidate['reason']) == (True, 'failed this task before')
+
+
+def test_rank_candidates_reports_scheduler_eligibility_reasons():
+    online, offline, too_small, failed, unbenchmarked = (
+        make_agent(pk=1),
+        make_agent(pk=2, status='OFFLINE'),
+        make_agent(pk=3, context_window=1024),
+        make_agent(pk=4),
+        make_agent(pk=5),
+    )
+    task = make_task(pk=10, type='BACKEND')
+    ranked = rank_candidates(task, [online, offline, too_small, failed, unbenchmarked], NOW,
+                             {1: AGENT_A, 2: AGENT_A, 3: AGENT_A, 4: AGENT_A}, {},
+                             {10: {4}}, WEIGHTS)
+    reasons = {row['agent_id']: row['reason'] for row in ranked}
+    assert reasons == {1: None, 2: 'offline', 3: 'context window too small',
+                       4: 'failed this task before', 5: 'not benchmarked'}
+    assert all(row['eligible'] == (row['agent_id'] == 1) for row in ranked)

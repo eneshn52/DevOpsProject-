@@ -4,10 +4,9 @@ Rules:
   1. A failed attempt puts the task back in the queue (PENDING, no agent) while it has
      attempts left. settings.TASK_MAX_ATTEMPTS (default 3) is the limit; at the limit the
      task stays FAILED.
-  2. The scheduler does not give a task back to an agent that already failed it (FR-14 rule 3),
-     so the retry goes to another agent. When no other agent can take it, the agents that
-     failed may try again (retry_exclusions), with a different seed and the failure reason
-     in the prompt (retry_note).
+  2. Automatic retries avoid agents that already failed the task (FR-14 rule 3), when an
+     alternative can take it. A manual pin wins over this rule and keeps its failure visible.
+     Retried work uses a different seed and includes the failure reason (retry_note).
   3. A task held by a worker that went offline is taken back (release_abandoned_tasks):
      not started -> back in the queue; started and past its deadline -> a failed attempt.
 
@@ -65,13 +64,17 @@ def after_failure(task, attempt):
 def retry_exclusions(tasks, candidates, now, scores, failed):
     """{task_pk: agent pks that must not take the task}, for the scheduler's `failed` argument.
 
-    Normally these are the agents that already failed the task, so a retry is reassigned.
-    If that leaves no agent able to take the task, the exclusion is dropped: retrying on the
-    same agent is better than a task that waits forever. Pure function, no queries.
+    For unpinned tasks these are the agents that already failed the task, so a retry is
+    reassigned. If that leaves no agent able to take the task, the exclusion is dropped:
+    retrying on the same agent is better than a task that waits forever. Pinned tasks keep
+    the failure list for display; the scheduler lets only their pinned agent retry. Pure function.
     """
     exclusions = {}
     for task in tasks:
         excluded = failed.get(task.pk, set())
+        if task.manual_agent_id is not None:
+            exclusions[task.pk] = excluded
+            continue
         if excluded and not any(candidate.pk in scores and is_eligible(candidate, task, now, excluded)
                                 for candidate in candidates):
             excluded = set()

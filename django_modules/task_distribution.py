@@ -17,7 +17,7 @@ from django.utils import timezone
 
 from .agent_profiles import adjusted_scores
 from .capabilities import get_scores
-from .models import Agent, Metric, Task, TaskDependency, WorkerTaskResult
+from .models import Agent, Metric, Task, TaskAssignmentEvent, TaskDependency, WorkerTaskResult
 from .scheduler import DEFAULT_MAX_TOKENS, pick_task_for
 from .task_metrics import same_json, standalone_attempt, validate_measurement
 from .task_retry import release_abandoned_tasks, retry_exclusions
@@ -171,10 +171,16 @@ def next_task(request, agent_id):
                 return None, 204
             # Claim only if the task is still PENDING. This single UPDATE is atomic in the database,
             # so if another worker claimed it a moment ago, 0 rows change and we choose again.
-            claimed = (Task.objects.filter(pk=task.pk, status='PENDING')
+            claimed = (Task.objects.filter(pk=task.pk, status='PENDING',
+                                           manual_agent_id=task.manual_agent_id)
                        .update(status='ASSIGNED', assigned_agent=agent, attempts=F('attempts') + 1))
             if claimed:
                 task.refresh_from_db()
+                TaskAssignmentEvent.objects.create(
+                    task=task, actor='scheduler', new_agent=agent,
+                    previous_status='PENDING', new_status='ASSIGNED',
+                    reason='Claimed during a worker pull.',
+                )
                 return assignment(task, runner)
         return None, 204
 

@@ -293,6 +293,7 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(4px); }
 .dependency-node:focus rect, .dependency-node:hover rect { stroke: var(--text); stroke-width: 2.5; }
 .dependency-node-title { fill: var(--text); font: 11px var(--font); }
 .dependency-node-status { fill: var(--muted); font: 9px var(--font); }
+.dependency-node-pin { fill: var(--accent); font: 9px var(--font); }
 .task-graph-legend { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 10px 0 0; padding: 0; list-style: none; }
 .task-graph-legend li { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 9px; }
 .task-graph-legend i { width: 8px; height: 8px; border: 1px solid var(--muted); border-radius: 2px; }
@@ -304,6 +305,15 @@ dialog::backdrop { background: #0008; backdrop-filter: blur(4px); }
 .plan-task p, .plan-task li { font-size: 12px; line-height: 1.7; white-space: pre-wrap; }
 .plan-task h4 { font-size: 11px; font-weight: 500; color: var(--muted); margin: 14px 0 4px; }
 .plan-task ul { margin: 4px 0; padding-left: 20px; }
+.task-assignment { margin: 14px 0; padding: 13px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--canvas); }
+.task-assignment h4 { margin: 0 0 8px; color: var(--text); font-size: 12px; }
+.task-assignment p { margin: 6px 0 10px; font-size: 11px; color: var(--secondary); }
+.task-assignment label { display: block; margin-top: 10px; color: var(--muted); font-size: 10px; }
+.task-assignment select, .task-assignment input { display: block; width: 100%; min-width: 0; margin-top: 5px; padding: 7px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font-size: 11px; }
+.task-assignment .assignment-save { margin-top: 12px; }
+.task-assignment .assignment-message { margin: 10px 0 0; color: var(--online); }
+.task-assignment .assignment-message.is-error { color: var(--error); }
+.task-assignment .assignment-message.is-warning { color: var(--accent); }
 .plan-integration { padding: 15px 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
 .plan-integration h4 { font-size: 13px; font-weight: 500; margin: 0 0 6px; }
 .plan-integration p { font-size: 12px; color: var(--secondary); margin: 0 0 6px; }

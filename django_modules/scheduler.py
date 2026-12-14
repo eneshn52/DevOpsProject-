@@ -31,23 +31,30 @@ def is_eligible(agent, task, now, failed_agent_ids):
                    Unknown context_window (None) -> not eligible.
       3. Not failed before: agent.pk not in failed_agent_ids.
     """
-    # Rule 1: online?
-    if not agent.is_online(now):
-        return False
+    return ineligibility_reason(agent, task, now, failed_agent_ids) is None
 
-    # Rule 2: does the task fit the context window?
+
+def ineligibility_reason(agent, task, now, failed_agent_ids):
+    """Return the first scheduler eligibility failure, or None when eligible."""
+    if not agent.is_online(now):
+        return 'offline'
+
+    if not fits_context_window(agent, task):
+        return 'context window too small'
+
+    if agent.pk in failed_agent_ids:
+        return 'failed this task before'
+
+    return None
+
+
+def fits_context_window(agent, task):
+    """Return whether the task's estimated input and output fit the configured context."""
     if agent.context_window is None:
         return False
     est = task.est_tokens if task.est_tokens is not None else DEFAULT_EST_TOKENS
     out = task.max_tokens if task.max_tokens is not None else DEFAULT_MAX_TOKENS
-    if est + out > CONTEXT_SAFETY * agent.context_window:
-        return False
-
-    # Rule 3: has this agent already failed this task?
-    if agent.pk in failed_agent_ids:
-        return False
-
-    return True
+    return est + out <= CONTEXT_SAFETY * agent.context_window
 
 
 def score(agent_scores, weights, queued):
@@ -70,6 +77,43 @@ def score(agent_scores, weights, queued):
     return weighted_sum / total_weight - QUEUE_PENALTY * queued
 
 
+def rank_candidates(task, candidates, now, scores, queued, failed, weights):
+    """Rank specialist candidates with the same eligibility rules used for task claims.
+
+    Pinned tasks are available only to their pinned agent. That agent still needs to
+    be online and have enough context, but neither a benchmark score nor a clean
+    failure history is required.
+    """
+    task_weights = task.capability_weights or weights.get(task.type, DEFAULT_WEIGHTS)
+    failed_agents = failed.get(task.pk, set())
+    ranked = []
+
+    for candidate in candidates:
+        if candidate.role == 'MASTER':
+            continue
+
+        candidate_scores = scores.get(candidate.pk)
+        candidate_score = (score(candidate_scores, task_weights, queued.get(candidate.pk, 0))
+                           if candidate_scores is not None else None)
+        is_pinned_agent = task.manual_agent_id is not None and candidate.pk == task.manual_agent_id
+
+        if task.manual_agent_id is not None and not is_pinned_agent:
+            eligible, reason = False, 'pinned to another agent'
+        else:
+            reason = ineligibility_reason(candidate, task, now, set())
+            if reason is None and candidate.pk in failed_agents:
+                reason = 'failed this task before'
+            if reason is None and candidate_scores is None and not is_pinned_agent:
+                reason = 'not benchmarked'
+            eligible = reason is None or (is_pinned_agent and reason == 'failed this task before')
+
+        ranked.append({'agent_id': candidate.pk, 'score': candidate_score,
+                       'eligible': eligible, 'reason': reason})
+
+    return sorted(ranked, key=lambda row: (
+        row['score'] is None, -(row['score'] or 0), row['agent_id']))
+
+
 def pick_task_for(agent, ready_tasks, candidates, now, scores, queued, failed, weights, wait_for_busy=False):
     """Return the task the asking agent should take now, or None.
 
@@ -83,12 +127,15 @@ def pick_task_for(agent, ready_tasks, candidates, now, scores, queued, failed, w
     weights:     {task_type: {'coding': .., 'reasoning': .., 'context': .., 'speed': ..}}
 
     Rules:
-      - An agent with no entry in `scores` (not benchmarked yet) never takes a task.
+      - An agent with no entry in `scores` (not benchmarked yet) never takes an automatic task.
+        A pinned agent does not need benchmark scores.
       - For each task, oldest first:
           * if the asking agent is not eligible, skip the task;
           * score every eligible candidate (eligible + has scores);
           * if the asking agent has the highest score, return this task;
           * otherwise move on to the next task (a better agent will ask for it).
+      - A pin is exclusive: only the pinned agent may take that task, without score
+        comparison; it still has to be online and fit the context window.
       - On a tie for the highest score, the asking agent wins (it is idle and here now).
       - Another agent that already holds a task does not compete: a worker runs one task at a
         time, so waiting for it would leave the asking agent idle. Pass wait_for_busy=True for the
@@ -99,36 +146,34 @@ def pick_task_for(agent, ready_tasks, candidates, now, scores, queued, failed, w
 
     This function only decides; it does not claim or save anything.
     """
-    # An agent that has not been benchmarked cannot take anything
-    if agent.pk not in scores:
-        return None
-
     for task in ready_tasks:
-        failed_agents = failed.get(task.pk, set())
-        if not is_eligible(agent, task, now, failed_agents):
+        ranked = rank_candidates(task, candidates, now, scores, queued, failed, weights)
+        by_id = {row['agent_id']: row for row in ranked}
+        asking = by_id.get(agent.pk)
+        if asking is None or not asking['eligible']:
             continue
 
-        task_weights = task.capability_weights or weights.get(task.type, DEFAULT_WEIGHTS)
-        asking_agent_score = None
+        if task.manual_agent_id is not None:
+            if task.manual_agent_id == agent.pk:
+                return task
+            continue
+
+        asking_agent_score = asking['score']
+        if asking_agent_score is None:
+            continue
         highest_score = float('-inf')
 
-        for candidate in candidates:
-            if candidate.pk not in scores:
+        for row in ranked:
+            candidate_id = row['agent_id']
+            if not row['eligible'] or row['score'] is None:
                 continue
-            if not is_eligible(candidate, task, now, failed_agents):
-                continue
-            if not wait_for_busy and candidate.pk != agent.pk and queued.get(candidate.pk, 0) > 0:
+            if not wait_for_busy and candidate_id != agent.pk and queued.get(candidate_id, 0) > 0:
                 continue  # busy with its own task: it cannot take this one now
 
-            candidate_score = score(scores[candidate.pk], task_weights, queued.get(candidate.pk, 0))
-
-            if candidate.pk == agent.pk:
-                asking_agent_score = candidate_score
-            if candidate_score > highest_score:
-                highest_score = candidate_score
+            highest_score = max(highest_score, row['score'])
 
         # The asking agent's own score is part of highest_score, so >= means "best, or tied for best"
-        if asking_agent_score is not None and asking_agent_score >= highest_score:
+        if asking_agent_score >= highest_score:
             return task
 
     return None
