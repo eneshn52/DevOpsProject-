@@ -761,16 +761,33 @@
     track.append(fill);
     section.append(summary, track);
 
-    const labels = { PENDING: "Pending", ASSIGNED: "Assigned", IN_PROGRESS: "In progress",
+    const labels = { PENDING: "Pending", BLOCKED: "Blocked", ASSIGNED: "Assigned", IN_PROGRESS: "In progress",
       COMPLETED: "Completed", FAILED: "Failed", CANCELLED: "Cancelled", OTHER: "Other" };
     const states = node("div", "project-progress-states");
     for (const [status, label] of Object.entries(labels)) {
-      if ((status === "OTHER" || status === "CANCELLED") && !progress.states[status]) continue;
+      if ((status === "OTHER" || status === "CANCELLED" || status === "BLOCKED") && !progress.states[status]) continue;
       const card = node("div", `project-progress-state status-${status.toLowerCase()}`);
       card.append(node("strong", "", String(progress.states[status] || 0)), node("span", "", label));
       states.append(card);
     }
     section.append(states);
+  }
+
+  function planTaskLabel(task) {
+    return task.blocked && task.status === "PENDING" ? `Blocked by ${task.blockedBy.join(", ")}` : task.status;
+  }
+
+  function updateGraphNode(group, task) {
+    const label = planTaskLabel(task);
+    const status = task.blocked && task.status === "PENDING" ? "blocked" : task.status.toLowerCase();
+    const display = status === "blocked" ? label : label.replace(/_/g, " ");
+    const pinned = task.manualAgent ? `, pinned to ${task.manualAgent.name}` : "";
+    group.setAttribute("class", `dependency-node status-${status}`);
+    group.setAttribute("aria-label", `${task.title}, ${display}${pinned}. Open task details.`);
+    group.querySelector("title").textContent = `${task.key} — ${task.title} · ${label}${pinned}`;
+    group.querySelector(".dependency-node-pin").textContent = task.manualAgent ? "Pinned" : "";
+    const state = group.querySelector(".dependency-node-state");
+    state.textContent = display.length > 30 ? display.slice(0, 29) + "…" : display;
   }
 
   function renderDependencyGraph(plan) {
@@ -861,14 +878,11 @@
     for (const task of tasks) {
       const position = positions.get(keyOf(task));
       const group = document.createElementNS(svg.namespaceURI, "g");
-      group.classList.add("dependency-node", `status-${String(task.status).toLowerCase()}`);
       group.id = `dependency-node-${task.id}`;
       group.setAttribute("transform", `translate(${position.x} ${position.y})`);
       group.setAttribute("role", "button");
       group.setAttribute("tabindex", "0");
-      group.setAttribute("aria-label", `${task.title}, ${String(task.status).replace(/_/g, " ").toLowerCase()}${task.manualAgent ? `, pinned to ${task.manualAgent.name}` : ""}. Open task details.`);
       const title = document.createElementNS(svg.namespaceURI, "title");
-      title.textContent = `${task.key} — ${task.title} · ${task.status}${task.manualAgent ? ` · Pinned to ${task.manualAgent.name}` : ""}`;
       const rect = document.createElementNS(svg.namespaceURI, "rect");
       rect.setAttribute("width", String(nodeWidth));
       rect.setAttribute("height", String(nodeHeight));
@@ -888,12 +902,10 @@
       pinText.setAttribute("x", String(nodeWidth - 12));
       pinText.setAttribute("y", "45");
       pinText.setAttribute("text-anchor", "end");
-      pinText.textContent = task.manualAgent ? "Pinned" : "";
       const statusText = document.createElementNS(svg.namespaceURI, "text");
       statusText.classList.add("dependency-node-status", "dependency-node-state");
       statusText.setAttribute("x", "12");
       statusText.setAttribute("y", "64");
-      statusText.textContent = String(task.status).replace(/_/g, " ");
       const openTaskDetails = () => {
         const details = $(`plan-task-${task.id}`);
         if (details) {
@@ -909,6 +921,7 @@
         }
       });
       group.append(title, rect, titleText, keyText, pinText, statusText);
+      updateGraphNode(group, task);
       svg.append(group);
     }
 
@@ -919,7 +932,7 @@
     scroll.append(svg);
     section.append(scroll);
     const legend = node("ul", "task-graph-legend");
-    for (const [label, className] of [["Pending", ""], ["Assigned", ""], ["In progress / Completed", "legend-progress"], ["Failed", "legend-failed"]]) {
+    for (const [label, className] of [["Pending", ""], ["Assigned", ""], ["In progress / Completed", "legend-progress"], ["Failed", "legend-failed"], ["Blocked", "legend-blocked"]]) {
       const item = node("li"), swatch = node("i", className);
       item.append(swatch, node("span", "", label));
       legend.append(item);
@@ -955,16 +968,7 @@
       task.manualAgent = assignment.manualAgent;
       task.attempts = assignment.attempts;
       const graphNode = $(`dependency-node-${task.id}`);
-      if (graphNode) {
-        graphNode.setAttribute("class", `dependency-node status-${String(task.status).toLowerCase()}`);
-        graphNode.setAttribute("aria-label", `${task.title}, ${String(task.status).replace(/_/g, " ").toLowerCase()}${task.manualAgent ? `, pinned to ${task.manualAgent.name}` : ""}. Open task details.`);
-        const title = graphNode.querySelector("title");
-        if (title) title.textContent = `${task.key} — ${task.title} · ${task.status}${task.manualAgent ? ` · Pinned to ${task.manualAgent.name}` : ""}`;
-        const pin = graphNode.querySelector(".dependency-node-pin");
-        if (pin) pin.textContent = task.manualAgent ? "Pinned" : "";
-        const graphStatus = graphNode.querySelector(".dependency-node-state");
-        if (graphStatus) graphStatus.textContent = String(task.status).replace(/_/g, " ");
-      }
+      if (graphNode) updateGraphNode(graphNode, task);
       current.textContent = `Current agent: ${assignment.assignedAgent?.name || "Not assigned yet"} · ${
         assignment.manualAgent ? `Pinned to ${assignment.manualAgent.name}` : "Automatic assignment"} · ${
         assignment.attempts} attempt${assignment.attempts === 1 ? "" : "s"}`;
@@ -1077,7 +1081,7 @@
       for (const task of plan.tasks || []) {
         const details = node("details", "plan-task"), heading = node("summary", "", `${task.key} — ${task.title}`);
         details.id = `plan-task-${task.id}`;
-        heading.append(node("small", "", `${task.type} · ${task.status}`)); details.append(heading);
+        heading.append(node("small", "", `${task.type} · ${planTaskLabel(task)}`)); details.append(heading);
         details.append(node("p", "", task.instructions));
         if (task.workerContext) details.append(node("h4", "", "Task-specific worker context"), node("p", "", task.workerContext));
         details.append(node("h4", "", "Dependencies"), node("p", "", task.dependsOn.length ? task.dependsOn.join(", ") : "None — can start when execution is available."));
