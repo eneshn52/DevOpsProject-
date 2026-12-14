@@ -284,3 +284,98 @@ class FieldTests(SimpleTestCase):
 
     def test_quiet_without_backend_fields(self):
         self.assertEqual(field_problems({'frontend/app.js': APP_JS, 'backend/app.py': 'x = 1\n'}), [])
+
+
+# The shape of a script one of our own runs produced (12 December 2026): one app.js for both pages.
+SHARED_JS = '''document.addEventListener('DOMContentLoaded', () => {
+  const form = document.getElementById('addBookForm');
+  const messageArea = document.getElementById('messageArea');
+  const searchInput = document.getElementById('searchInput');
+  const searchButton = document.getElementById('searchButton');
+  const resultsDiv = document.getElementById('results');
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const bookNameInput = document.getElementById('bookName');
+    showMessage(bookNameInput.value);
+  });
+
+  searchButton.addEventListener('click', () => { searchBooks(searchInput.value.trim()); });
+
+  function searchBooks(query) {
+    resultsDiv.innerHTML = '';   // { a brace in a comment
+    fetch(`/api/books?search=${encodeURIComponent(query)}`).then(response => response.json()).then(data => {
+      resultsDiv.textContent = data.count + ' books found {';
+    });
+  }
+
+  function showMessage(message) { messageArea.textContent = message; }
+});
+'''
+ADD_PAGE = '<form id="addBookForm"><input id="bookName"></form><div id="messageArea"></div><script src="app.js"></script>'
+SEARCH_PAGE = '<input id="searchInput"><button id="searchButton">Search</button><div id="results"></div><script src="app.js"></script>'
+GUARDED_JS = SHARED_JS.replace("  form.addEventListener('submit', async (event) => {", "  if (form) form.addEventListener('submit', async (event) => {") \
+                      .replace("  searchButton.addEventListener('click'", "  if (searchButton) searchButton.addEventListener('click'")
+
+
+def shared(script=SHARED_JS, **pages):
+    files = {'frontend/index.html': ADD_PAGE, 'frontend/search.html': SEARCH_PAGE, 'frontend/app.js': script}
+    files.update({f'frontend/{name}.html': text for name, text in pages.items()})
+    return files
+
+
+class ScriptStopTests(SimpleTestCase):
+    def test_shared_script_that_stops_on_each_page_is_reported_once_with_both_pages(self):
+        from .cross_file_checks import script_stop_problems, unchecked_uses
+        self.assertEqual(unchecked_uses(SHARED_JS), {'addBookForm': 'form.addEventListener', 'searchButton': 'searchButton.addEventListener'})
+        found = script_stop_problems(shared())
+        self.assertEqual(paths(found), ['frontend/app.js'])
+        text = found[0][1]
+        self.assertIn('on frontend/index.html there is no element with the id searchButton', text)
+        self.assertIn('on frontend/search.html there is no element with the id addBookForm (used as form.addEventListener)', text)
+        self.assertIn('if (form)', text)
+        self.assertEqual(page_script_problems(shared()), [])       # every id exists on some page: the older check is quiet
+
+    def test_checked_elements_are_fine(self):
+        from .cross_file_checks import script_stop_problems
+        self.assertEqual(script_stop_problems(shared(GUARDED_JS)), [])
+        for guard in ("  if (!form) return;\n  form.addEventListener('submit', async (event) => {",
+                      "  form && form.addEventListener('submit', async (event) => {",
+                      "  form?.addEventListener('submit', async (event) => {",
+                      "  if (form !== null) form.addEventListener('submit', async (event) => {"):
+            script = SHARED_JS.replace("  form.addEventListener('submit', async (event) => {", guard) \
+                              .replace("  searchButton.addEventListener('click'", "  if (searchButton) searchButton.addEventListener('click'")
+            with self.subTest(guard=guard):
+                self.assertEqual(script_stop_problems(shared(script)), [])
+
+    def test_use_inside_a_function_is_not_reported(self):
+        from .cross_file_checks import unchecked_uses
+        self.assertNotIn('messageArea', unchecked_uses(SHARED_JS))  # only inside showMessage()
+        self.assertNotIn('results', unchecked_uses(SHARED_JS))      # only inside searchBooks()
+        self.assertNotIn('bookName', unchecked_uses(SHARED_JS))     # only inside the submit handler
+        self.assertEqual(unchecked_uses("function later() { document.getElementById('x').focus(); }"), {})
+
+    def test_ways_code_runs_at_load(self):
+        from .cross_file_checks import unchecked_uses
+        body = "const box = document.getElementById('box');\nbox.focus();\n"
+        for script in (body, f"window.onload = function () {{\n{body}}};", f"(function () {{\n{body}}})();",
+                       f"(() => {{\n{body}}})();", f"document.addEventListener('DOMContentLoaded', function () {{\n{body}}});",
+                       f"window.addEventListener('load', async () => {{\n{body}}});",
+                       f"if (true) {{\n{body}}}", "document.getElementById('box').focus();",
+                       "document.querySelector('#box').addEventListener('click', go);"):
+            with self.subTest(script=script):
+                self.assertIn('box', unchecked_uses(script))
+        for script in (f"function setup() {{\n{body}}}", f"const setup = () => {{\n{body}}};",
+                       f"button.addEventListener('click', () => {{\n{body}}});", "// document.getElementById('box').focus();",
+                       "const text = \"document.getElementById('box').focus()\";"):
+            with self.subTest(script=script):
+                self.assertEqual(unchecked_uses(script), {})
+
+    def test_a_script_for_one_page_whose_ids_all_exist_is_fine(self):
+        from .cross_file_checks import script_stop_problems
+        files = {'frontend/index.html': ADD_PAGE, 'frontend/app.js': "const form = document.getElementById('addBookForm');\nform.reset();\n"}
+        self.assertEqual(script_stop_problems(files), [])
+        self.assertEqual(script_stop_problems({'frontend/app.js': SHARED_JS}), [])  # no page loads it
+
+    def test_it_is_part_of_the_combined_checks(self):
+        self.assertEqual(paths(cross_file_problems(shared())), ['frontend/app.js'])

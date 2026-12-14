@@ -5,12 +5,14 @@ look for an element the page does not have, and a test can import a function und
 Every file is fine on its own, and the project does not work. These checks find such mismatches
 without a model, so the result is the same every time and can be checked again after a repair.
 
-All functions take {path: text} and return [(path, problem)], where path is the file that should
+All check functions take {path: text} and return [(path, problem)], where path is the file that should
 change. The rule for "which side is wrong": the backend and the pages are taken as given; the file
 that reads from them (script, test) is the one reported.
 
   import_problems        a Python file imports a project module or a name that does not exist
   page_script_problems   a script uses an element id no page has; a page calls a function no script defines
+  script_stop_problems   a script shared by several pages uses, unchecked, an element one of them lacks,
+                         and so stops with an error on that page
   field_problems         a script or a test reads a JSON field the backend never sends
 
 They are rules of thumb on purpose: they only report what they can see with certainty in simple,
@@ -218,6 +220,115 @@ def page_script_problems(contents):
     return problems
 
 
+ELEMENT_VAR = re.compile(r'''\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*document\.(?:getElementById\(\s*["']([^"'\s]+)["']\s*\)'''
+                         r'''|querySelector\(\s*["']#([A-Za-z][\w-]*)["']\s*\))\s*(?![.\w?(\[])''')
+DIRECT_USE = re.compile(r'''document\.(?:getElementById\(\s*["']([^"'\s]+)["']\s*\)|querySelector\(\s*["']#([A-Za-z][\w-]*)["']\s*\))'''
+                        r'''\.([A-Za-z_$][\w$]*)''')
+FUNCTION_BEFORE_BRACE = re.compile(r'(?:=>|\bfunction\b[^{}]*\([^{}]*\))\s*$')
+# A function that runs once on every page: a DOMContentLoaded or load handler, window.onload, $(...) or an
+# immediately called function.
+LOAD_WRAPPER = re.compile(r'''(?:addEventListener\(\s*["'](?:DOMContentLoaded|load)["']\s*,\s*|\bonload\s*=\s*|\$\(\s*|\.ready\(\s*'''
+                          r'''|(?:^|[;{}\n])\s*[(!+]\s*)'''
+                          r'''(?:async\s+)?(?:function\s*[\w$]*\s*\([^(){}]*\)|\([^(){}]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>)\s*$''')
+
+
+def load_level(script):
+    """For every position of a script: True when the code there runs as soon as the page loads.
+
+    Code inside a function runs only when that function is called, so it is not load level, except
+    inside a function that itself runs on load (DOMContentLoaded handler, window.onload, an
+    immediately called function). Positions inside strings and comments are False: they are not code.
+    """
+    size = len(script)
+    mask, stack, index, blocked = [True] * size, [], 0, 0   # blocked: enclosing braces that are ordinary function bodies
+    while index < size:
+        char = script[index]
+        mask[index] = blocked == 0
+        end = None
+        if char in '"\'`':
+            end = index + 1
+            while end < size and script[end] != char:
+                end += 2 if script[end] == '\\' else 1
+            end += 1
+        elif script.startswith('//', index):
+            close = script.find('\n', index)
+            end = size if close < 0 else close
+        elif script.startswith('/*', index):
+            close = script.find('*/', index + 2)
+            end = size if close < 0 else close + 2
+        if end is not None:  # text in a string or a comment is not code at all
+            for position in range(index, min(end, size)):
+                mask[position] = False
+            index = end
+            continue
+        if char == '{':
+            before = script[max(0, index - 200):index]
+            ordinary = bool(FUNCTION_BEFORE_BRACE.search(before)) and not LOAD_WRAPPER.search(before)
+            stack.append(ordinary)
+            blocked += ordinary
+        elif char == '}' and stack:
+            blocked -= stack.pop()
+        index += 1
+    return mask
+
+
+def is_guarded(script, variable):
+    """True when the script checks somewhere that the element exists before it is used."""
+    name = re.escape(variable)
+    return re.search(rf'(?<![\w$.])(?:if\s*\(\s*!?\s*{name}\s*[)&|]|!\s*{name}\b|{name}\s*(?:&&|\?\.|\?\s|[!=]==?\s*null))',
+                     script) is not None
+
+
+def unchecked_uses(script):
+    """{element id: 'form.addEventListener'}: ids whose element the script uses at load level without a check."""
+    mask, found = load_level(script), {}
+    for match in DIRECT_USE.finditer(script):
+        if mask[match.start()]:
+            found.setdefault(match.group(1) or match.group(2), f'document.getElementById(...).{match.group(3)}')
+    for match in ELEMENT_VAR.finditer(script):
+        variable, element = match.group(1), match.group(2) or match.group(3)
+        if element in found or is_guarded(script, variable):
+            continue
+        for use in re.finditer(rf'(?<![\w$.]){re.escape(variable)}\.([A-Za-z_$][\w$]*)', script):
+            if use.start() > match.end() and mask[use.start()]:
+                found[element] = f'{variable}.{use.group(1)}'
+                break
+    return found
+
+
+def script_stop_problems(contents):
+    """Scripts loaded by several pages that use, without a check, an element one of those pages does not have.
+
+    document.getElementById gives null for an id the page lacks; calling anything on null stops the
+    script with an error, and nothing after that line works on that page.
+    """
+    pages = {path: text for path, text in contents.items() if path.lower().endswith(('.html', '.htm'))}
+    loaded_by = {}
+    for page in sorted(pages):
+        for source in SCRIPT_SRC.findall(pages[page]):
+            script = script_path(source, page, contents)
+            if script:
+                loaded_by.setdefault(script, []).append(page)
+    problems = []
+    for script in sorted(loaded_by):
+        text = contents[script]
+        uses = unchecked_uses(text)
+        if not uses:
+            continue
+        made, stops = ids_made(text), []
+        for page in loaded_by[script]:
+            lacking = sorted(element for element in uses if element not in ids_made(pages[page]) and element not in made)
+            if lacking:
+                stops.append(f'on {page} there is no element with the id {", ".join(lacking)} '
+                             f'(used as {uses[lacking[0]]})')
+        if stops:
+            problems.append((script, 'This script is loaded by several pages and uses elements without checking that '
+                                     f'they exist: {"; ".join(stops)}. There the script stops with an error and nothing '
+                                     'after that line works on that page. Check every element before using it, for '
+                                     'example if (form) { ... }, so that each page runs only its own part.'))
+    return problems
+
+
 # --- JSON field names --------------------------------------------------------
 
 def backend_fields(contents):
@@ -314,5 +425,6 @@ def field_problems(contents):
 
 
 def cross_file_problems(contents):
-    """All three checks, in a fixed order."""
-    return import_problems(contents) + page_script_problems(contents) + field_problems(contents)
+    """All four checks, in a fixed order."""
+    return (import_problems(contents) + page_script_problems(contents) + script_stop_problems(contents)
+            + field_problems(contents))

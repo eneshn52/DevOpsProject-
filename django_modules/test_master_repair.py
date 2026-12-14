@@ -11,7 +11,7 @@ from . import master_repair
 from .final_check import fixed_checks, merged_files, next_round, repair_candidates, run_check
 from .master_repair import related_files, related_paths, repair_verdict
 from .models import AIModel, Agent, CodeArtifact, Project, ProjectIntegration, Task, TaskDependency, TaskPlan
-from .test_cross_file_checks import APP_JS, BACKEND, GOOD, INDEX, SEARCH, TEST_API
+from .test_cross_file_checks import APP_JS, BACKEND, GOOD, GUARDED_JS, INDEX, SEARCH, SHARED_JS, TEST_API, shared
 
 BAD_JS = APP_JS.replace("getElementById('recent-list')", "getElementById('recentBooks')").replace('data.books.forEach', 'data.items.forEach')
 BAD_TEST = TEST_API.replace('from backend.app import app, init_db', 'from backend.app import create_app, init_db')
@@ -62,6 +62,14 @@ class VerdictTests(SimpleTestCase):
         contents = dict(GOOD)
         renamed = BACKEND.replace('def init_db():', 'def setup_db():').replace('    init_db()\n', '    setup_db()\n')
         self.assertIn('caused a new problem in tests/test_api.py', self.verdict(renamed, 'backend/app.py', contents, wanted=[]))
+
+    def test_a_shared_script_is_repaired_only_when_every_page_can_run_it(self):
+        contents = shared()
+        wanted = targeted('frontend/app.js', contents)
+        self.assertEqual(len(wanted), 1)
+        half = SHARED_JS.replace("  form.addEventListener('submit', async (event) => {", "  if (form) form.addEventListener('submit', async (event) => {")
+        self.assertIn('the repaired file still has a problem', self.verdict(half, contents=contents, wanted=wanted))
+        self.assertIsNone(self.verdict(GUARDED_JS, contents=contents, wanted=wanted))
 
     def test_python_must_still_compile(self):
         contents = dict(GOOD, **{'tests/test_api.py': BAD_TEST})

@@ -37,7 +37,12 @@ be run again after a repair.
 | Imports | A Python file imports a project module that does not exist, or a name the module does not define (`from backend.app import create_app` when only `app` exists) | the importing file |
 | Element ids | A script uses `getElementById` / `querySelector('#...')` with an id that no page loading the script has | the script |
 | Page functions | A page calls a function from `onclick=` and the like that none of its scripts defines | the page |
+| Shared script | A script loaded by several pages uses an element, at load time and without checking it exists, that one of those pages does not have. The script stops there with an error and nothing after that line works on that page | the script |
 | JSON fields | A script or a test reads a field (`data.items`, `data['results']`) that the backend never sends | the script or test |
+
+The "Shared script" check comes from a real run: on 12 December one `app.js` served both SLMS pages, called
+`form.addEventListener` on the Search page, where there is no form, and so the Search page did nothing. Guarding
+four lines (`if (form) ...`) made the page work.
 
 The backend and the pages are taken as given; the file that reads from them is the one reported. The problem
 text lists the names that do exist. The checks are rules of thumb: they report only what they can see with
